@@ -21,12 +21,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"net/http"
 	"os"
 	"regexp"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/go-chef/chef"
@@ -45,7 +45,11 @@ func apiRequest(nodeClient chef.Client, nodeName, chefVersion, method, url strin
 		}
 	}
 
-	req, _ := nodeClient.NewRequest(method, url, bodyJSON)
+	req, err := nodeClient.NewRequest(method, url, bodyJSON)
+	if err != nil {
+		log.WithFields(log.Fields{"error": err, "method": method, "url": url}).Error("Could not create API request")
+		return nil, err
+	}
 	req.Header.Set("X-Ops-Server-Api-Version", "1")
 	req.Header.Set("X-Chef-Version", chefVersion)
 	for name, value := range headers {
@@ -78,13 +82,57 @@ func apiRequest(nodeClient chef.Client, nodeName, chefVersion, method, url strin
 		return res, err
 	}
 
-	ioutil.ReadAll(res.Body)
+	// Drain the body so the underlying connection can be reused.
+	io.Copy(io.Discard, res.Body)
 	return res, err
 }
 
-func getAPIClient(clientName, privateKeyPath, chefServerURL string) chef.Client {
-	privateKey := getPrivateKey(privateKeyPath)
+// loadOhai returns the ohai automatic attributes for a node: the contents of
+// ohai_json_file (when set) plus the fqdn, platform and ipaddress that every
+// simulated node needs.
+func loadOhai(config *Config, nodeName string) map[string]interface{} {
+	ohaiJSON := map[string]interface{}{}
+	if config.OhaiJSONFile != "" {
+		ohaiJSON = parseJSONFile(config.OhaiJSONFile)
+	}
+	ohaiJSON["fqdn"] = nodeName
+	if ohaiJSON["platform"] == nil {
+		ohaiJSON["platform"] = "rhel"
+	}
+	if ohaiJSON["ipaddress"] == nil {
+		ohaiJSON["ipaddress"] = "169.254.169.254"
+	}
+	return ohaiJSON
+}
 
+type apiClientKey struct {
+	name, keyPath, serverURL string
+}
+
+var (
+	apiClientsMu sync.Mutex
+	apiClients   = map[apiClientKey]*chef.Client{}
+)
+
+// getAPIClient returns a Chef API client for the given credentials. Clients are
+// cached so that every simulated chef-client run shares one HTTP transport (and
+// its pool of keep-alive connections) and the private key is only read once.
+func getAPIClient(clientName, privateKeyPath, chefServerURL string) (chef.Client, error) {
+	key := apiClientKey{clientName, privateKeyPath, chefServerURL}
+
+	apiClientsMu.Lock()
+	defer apiClientsMu.Unlock()
+	if client, ok := apiClients[key]; ok {
+		return *client, nil
+	}
+
+	privateKey, err := getPrivateKey(privateKeyPath)
+	if err != nil {
+		return chef.Client{}, err
+	}
+
+	// SkipSSL is intentional: chef-load is routinely pointed at servers that
+	// use self-signed or private-CA certificates.
 	client, err := chef.NewClient(&chef.Config{
 		Name:    clientName,
 		Key:     privateKey,
@@ -92,34 +140,75 @@ func getAPIClient(clientName, privateKeyPath, chefServerURL string) chef.Client 
 		SkipSSL: true,
 	})
 	if err != nil {
-		log.WithField("error", err).Error("Could not create API client")
+		return chef.Client{}, fmt.Errorf("could not create API client: %w", err)
 	}
-	return *client
+
+	// The default of 2 idle connections per host causes constant reconnects
+	// (and TLS handshakes) when thousands of runs share this transport.
+	if tr, ok := client.Client.Transport.(*http.Transport); ok {
+		tr.MaxIdleConns = 1024
+		tr.MaxIdleConnsPerHost = 1024
+		tr.IdleConnTimeout = 90 * time.Second
+	}
+
+	apiClients[key] = client
+	return *client, nil
 }
 
-func getPrivateKey(privateKeyPath string) string {
-	fileContent, err := ioutil.ReadFile(privateKeyPath)
+func getPrivateKey(privateKeyPath string) (string, error) {
+	fileContent, err := os.ReadFile(privateKeyPath)
 	if err != nil {
-		log.WithField("error", err).Errorf("Could not read private key %s", privateKeyPath)
+		return "", fmt.Errorf("could not read private key %s: %w", privateKeyPath, err)
 	}
-	privateKey := string(fileContent)
-	return privateKey
+	return string(fileContent), nil
 }
 
+type jsonFileCacheEntry struct {
+	modTime time.Time
+	size    int64
+	raw     []byte
+}
+
+var (
+	jsonFileCacheMu sync.Mutex
+	jsonFileCache   = map[string]jsonFileCacheEntry{}
+)
+
+// readJSONFile returns the raw contents of a file, re-reading it from disk only
+// when its size or modification time changes.
+func readJSONFile(jsonFile string) ([]byte, error) {
+	info, err := os.Stat(jsonFile)
+	if err != nil {
+		return nil, err
+	}
+
+	jsonFileCacheMu.Lock()
+	defer jsonFileCacheMu.Unlock()
+	if entry, ok := jsonFileCache[jsonFile]; ok && entry.size == info.Size() && entry.modTime.Equal(info.ModTime()) {
+		return entry.raw, nil
+	}
+	raw, err := os.ReadFile(jsonFile)
+	if err != nil {
+		return nil, err
+	}
+	jsonFileCache[jsonFile] = jsonFileCacheEntry{modTime: info.ModTime(), size: info.Size(), raw: raw}
+	return raw, nil
+}
+
+// parseJSONFile decodes a JSON object from a file. The file contents are cached,
+// but a fresh map is decoded on every call because callers modify the result.
 func parseJSONFile(jsonFile string) map[string]interface{} {
 	jsonContent := map[string]interface{}{}
 
-	file, err := os.Open(jsonFile)
+	raw, err := readJSONFile(jsonFile)
 	if err != nil {
 		log.WithField("error", err).Errorf("Could not open JSON file %s", jsonFile)
 		return jsonContent
 	}
-	defer file.Close()
 
-	err = json.NewDecoder(file).Decode(&jsonContent)
-	if err != nil {
+	if err := json.Unmarshal(raw, &jsonContent); err != nil {
 		log.WithField("error", err).Errorf("Could not decode JSON file %s", jsonFile)
-		return jsonContent
+		return map[string]interface{}{}
 	}
 	return jsonContent
 }
@@ -127,13 +216,13 @@ func parseJSONFile(jsonFile string) map[string]interface{} {
 type amountOfRequests map[request]uint64
 
 var bookshelfRE = regexp.MustCompile("/bookshelf/.*")
-var nodeRE = regexp.MustCompile("(/nodes/.*-)\\d+(/.*)?")
+var nodeRE = regexp.MustCompile("(/(?:nodes|clients)/.*-)\\d+(/.*)?")
 var rolesRE = regexp.MustCompile("/roles/.*")
 
 func (a amountOfRequests) addRequest(req request) {
 	// bookshelf/anything -> bookshelf/<...>
 	req.Url = bookshelfRE.ReplaceAllString(req.Url, "/bookshelf/<...>")
-	// nodes/prefix-number[/object] -> nodes/prefix<N>[/object]
+	// nodes|clients/prefix-number[/object] -> nodes|clients/prefix<N>[/object]
 	req.Url = nodeRE.ReplaceAllString(req.Url, "$1<N>$2")
 	// We may want to further aggregate based on object type
 	// roles/anything -> roles/<ROLENAME>

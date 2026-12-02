@@ -244,8 +244,6 @@ func GenerateChefActions(config *Config, requests chan *request) error {
 		"random_data": config.RandomData,
 	}).Info("Generating chef actions")
 
-	rand.Seed(time.Now().UTC().UnixNano())
-
 	dataCollectorClient, err := NewDataCollectorClient(&DataCollectorConfig{
 		Token:   config.DataCollectorToken,
 		URL:     config.DataCollectorURL,

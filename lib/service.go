@@ -25,8 +25,6 @@ import (
 	"os"
 	"os/signal"
 	"path"
-	"strconv"
-	"syscall"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -42,8 +40,10 @@ func (u UTCFormatter) Format(e *log.Entry) ([]byte, error) {
 }
 
 type runner struct {
-	NodeName string `json:"string"`
+	NodeName string
 	FirstRun bool
+	// Spec is set for pre-created nodes and fixes the node's identity.
+	Spec *NodeSpec
 }
 
 type request struct {
@@ -56,12 +56,8 @@ var logger = log.New()
 
 const DateTimeFormat = "2006-01-02T15:04:05Z"
 
-func Start(config *Config) {
-	var (
-		requestAggregator = make(amountOfRequests)
-		requests          = make(chan *request)
-	)
-
+// setupRequestLogger directs the API request log to config.LogFile.
+func setupRequestLogger(config *Config) {
 	logger.Formatter = UTCFormatter{&log.JSONFormatter{}}
 	logger.SetNoLock()
 
@@ -74,6 +70,41 @@ func Start(config *Config) {
 	} else {
 		log.WithField("error", err).Fatal("Failed to log to file")
 	}
+}
+
+// Start runs the continuous load until it is interrupted. When
+// config.NodesFile is set the nodes are taken from that pre-created nodes file.
+func Start(config *Config) error {
+	var (
+		requestAggregator = make(amountOfRequests)
+		requests          = make(chan *request)
+		specs             []NodeSpec
+	)
+
+	if config.NodesFile != "" {
+		manifest, err := ReadManifest(config.NodesFile)
+		if err != nil {
+			return fmt.Errorf("cannot load nodes file: %w", err)
+		}
+		if len(manifest.Nodes) == 0 {
+			return fmt.Errorf("nodes file %s contains no nodes; run `chef-load precreate` first", config.NodesFile)
+		}
+		if normalizeServerURL(manifest.Header.ChefServerURL) != normalizeServerURL(config.ChefServerURL) {
+			log.WithFields(log.Fields{
+				"nodes_file":      manifest.Header.ChefServerURL,
+				"chef_server_url": config.ChefServerURL,
+			}).Warn("The nodes file was created for a different chef_server_url")
+		}
+		specs = manifest.Nodes
+		config.NumNodes = len(specs)
+		config.NodeReplacementRate = 0
+		config.SkipClientCreation = true
+	}
+	if config.NumNodes <= 0 {
+		return fmt.Errorf("num_nodes must be greater than 0")
+	}
+
+	setupRequestLogger(config)
 
 	log.WithFields(log.Fields{
 		"nodes":               config.NumNodes,
@@ -81,6 +112,7 @@ func Start(config *Config) {
 		"interval":            config.Interval,
 		"prefix":              config.NodeNamePrefix,
 		"skip-create-clients": config.SkipClientCreation,
+		"nodes_file":          config.NodesFile,
 	}).Info("Starting chef-load")
 
 	var (
@@ -101,7 +133,7 @@ func Start(config *Config) {
 	// to display a final report.
 	go func() {
 		sigs := make(chan os.Signal, 1)
-		signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGUSR1)
+		signal.Notify(sigs, profileSignals...)
 
 		for {
 			select {
@@ -116,8 +148,24 @@ func Start(config *Config) {
 		}
 	}()
 
+	// Create initial group of runs at the scheduled interval
+	var nodes = make([]runner, config.NumNodes)
+	var nodeNameIdx = 0
+	for i := 0; i < config.NumNodes; i++ {
+		if specs != nil {
+			nodes[i] = runner{NodeName: specs[i].Name, Spec: &specs[i]}
+		} else {
+			nodes[i] = runner{NodeName: NodeName(config.NodeNamePrefix, nodeNameIdx), FirstRun: true}
+			nodeNameIdx++
+		}
+	}
+
 	if config.LivenessAgent {
-		// The liveness agent goroutine
+		// The liveness agent pings the initial set of node names.
+		livenessNames := make([]string, len(nodes))
+		for i, n := range nodes {
+			livenessNames[i] = n.NodeName
+		}
 		go func() {
 			// TODO Check errors!
 			var (
@@ -132,8 +180,7 @@ func Start(config *Config) {
 
 			// Never stop sending liveness ping
 			for {
-				for i := 1; i <= config.NumNodes; i++ {
-					nodeName := config.NodeNamePrefix + "-" + strconv.Itoa(i)
+				for _, nodeName := range livenessNames {
 					go livenessPing(nodeName, chefServerURL, dataCollectorClient)
 					time.Sleep(delayBetweenLivenessAgentPing)
 				}
@@ -165,13 +212,7 @@ func Start(config *Config) {
 	// var nodeNames = make([]string, config.NumNodes)
 	var ccrCompletion = make(chan int, config.NumNodes)
 	// var replaceNode = false
-	var nodeNameIdx = 0
-
-	// Create initial group of runs at the scheduled interval
-	var nodes = make([]runner, config.NumNodes)
-	for i := 0; i < config.NumNodes; i++ {
-		nodes[i] = runner{NodeName: config.NodeNamePrefix + "-" + strconv.Itoa(nodeNameIdx), FirstRun: true}
-		nodeNameIdx++
+	for i := range nodes {
 		ccrCompletion <- i // trigger the first run for node 'i'
 	}
 
@@ -185,13 +226,13 @@ func Start(config *Config) {
 		case n := <-ccrCompletion:
 			timeout = false
 			if !config.SkipClientCreation && rand.Float64() < config.NodeReplacementRate {
-				nodes[n] = runner{NodeName: config.NodeNamePrefix + "-" + strconv.Itoa(nodeNameIdx), FirstRun: true}
+				nodes[n] = runner{NodeName: NodeName(config.NodeNamePrefix, nodeNameIdx), FirstRun: true}
 				nodeNameIdx++
 			}
 			// confirming that throttle effect ensures we have a maximum of NumNodes concurrent CCRs happening
 			// log.Printf("[node %s] starting CCR. Elapsed since most recent CCR on any node: %s", nodes[n].NodeName, time.Since(lastRunStart))
 			// lastRunStart = time.Now()
-			go ChefClientRun(config, nodes[n].NodeName, nodes[n].FirstRun, requests, ccrCompletion, uint32(n))
+			go ChefClientRun(config, nodes[n], requests, ccrCompletion, uint32(n))
 			nodes[n].FirstRun = false
 		case <-time.After(time.Millisecond * 100):
 			fmt.Println("All clients busy, waiting for one to complete before next run. Server may be responding slowly")

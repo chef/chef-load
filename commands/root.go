@@ -74,6 +74,8 @@ func init() {
 	rootCmd.PersistentFlags().Float64("policyfile_percentage", 0.5, "Fraction (0.0-1.0) of nodes using policyfile when load_mode is 'mixed'")
 	rootCmd.PersistentFlags().Bool("enable_compliance_phase", false, "Simulate the chef-client built-in compliance phase (sends inspec_report after each CCR)")
 	rootCmd.PersistentFlags().Float64("compliance_phase_percentage", 1.0, "Fraction (0.0-1.0) of nodes that run the compliance phase when enable_compliance_phase is true")
+	rootCmd.PersistentFlags().String("nodes_file", "", "Nodes file written by 'chef-load precreate' (default <node_name_prefix>-nodes.jsonl next to the config file)")
+	rootCmd.PersistentFlags().Bool("use_precreated_nodes", false, "With 'start': run from the default nodes file created by 'chef-load precreate'")
 	viper.BindPFlags(rootCmd.PersistentFlags())
 }
 
@@ -115,6 +117,12 @@ func configFromViper() (*chef_load.Config, error) {
 		}
 	}
 
+	if cfg.UsePrecreatedNodes {
+		if err := applyNodesFileDefault(&cfg); err != nil {
+			return nil, err
+		}
+	}
+
 	if cfg.DataCollectorURL != "" && cfg.ChefServerURL == "" {
 		// make sure cfg.ChefServerURL is set to something because it is used
 		// even when only in data-collector mode
@@ -122,4 +130,26 @@ func configFromViper() (*chef_load.Config, error) {
 	}
 
 	return &cfg, nil
+}
+
+// applyNodesFileDefault sets the nodes file to <node_name_prefix>-nodes.jsonl
+// next to the config file (or in $HOME without one) when no nodes file is set.
+func applyNodesFileDefault(cfg *chef_load.Config) error {
+	if cfg.NodesFile != "" {
+		return nil
+	}
+	nodesFile, err := chef_load.ResolveNodesFile("", configFileInUse(), cfg.NodeNamePrefix)
+	if err != nil {
+		return err
+	}
+	cfg.NodesFile = nodesFile
+	return nil
+}
+
+// configFileInUse returns the path of the config file chef-load is using, if any.
+func configFileInUse() string {
+	if cfgFile != "" {
+		return cfgFile
+	}
+	return viper.ConfigFileUsed()
 }

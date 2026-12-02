@@ -36,7 +36,9 @@ var startCmd = &cobra.Command{
 			}).Fatal("Could not load chef-load config file")
 		}
 
-		chef_load.Start(config)
+		if err := chef_load.Start(config); err != nil {
+			log.WithField("error", err).Fatal("Could not start chef-load")
+		}
 	},
 }
 

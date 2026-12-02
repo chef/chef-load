@@ -90,16 +90,25 @@ type Config struct {
 	SkipClientCreation           bool       `mapstructure:"skip_client_creation"`
 	NodeReplacementRate          float64    `mapstructure:"node_replacement_rate"`
 
+	// Pre-created nodes. NodesFile is the manifest written by `chef-load
+	// precreate` and read by `chef-load start`. UsePrecreatedNodes makes start
+	// use the manifest at its default location when NodesFile is not set.
+	NodesFile            string  `mapstructure:"nodes_file"`
+	UsePrecreatedNodes   bool    `mapstructure:"use_precreated_nodes"`
+	PrecreateRate        float64 `mapstructure:"precreate_rate"`
+	PrecreateConcurrency int     `mapstructure:"precreate_concurrency"`
+	PrecreateVerify      bool    `mapstructure:"precreate_verify"`
+
 	// Policyfile simulation settings.
 	// LoadMode controls which API flow nodes simulate:
 	//   "legacy"     – traditional run-list/roles/environments (original behaviour)
 	//   "policyfile" – all nodes use the policyfile API
 	//   "mixed"      – a fraction of nodes use policyfile (see PolicyfilePercentage)
-	LoadMode             string           `mapstructure:"load_mode"`
-	PolicyName           string           `mapstructure:"policy_name"`
-	PolicyGroup          string           `mapstructure:"policy_group"`
-	Policyfiles          []string         `mapstructure:"policyfiles"`
-	PolicyfilePercentage float64          `mapstructure:"policyfile_percentage"`
+	LoadMode             string   `mapstructure:"load_mode"`
+	PolicyName           string   `mapstructure:"policy_name"`
+	PolicyGroup          string   `mapstructure:"policy_group"`
+	Policyfiles          []string `mapstructure:"policyfiles"`
+	PolicyfilePercentage float64  `mapstructure:"policyfile_percentage"`
 
 	// Compliance phase simulation settings.
 	// EnableCompliancePhase simulates the built-in chef-client compliance phase
@@ -107,7 +116,7 @@ type Config struct {
 	// collector at the end of each simulated chef-client run.
 	// When false (default), compliance reports are only sent if
 	// compliance_status_json_file is set (legacy behaviour).
-	EnableCompliancePhase    bool    `mapstructure:"enable_compliance_phase"`
+	EnableCompliancePhase bool `mapstructure:"enable_compliance_phase"`
 	// CompliancePhasePercentage controls what fraction (0.0–1.0) of simulated
 	// nodes run the compliance phase when enable_compliance_phase is true.
 	// Use 1.0 to enable it for every node or a smaller value to simulate
@@ -152,6 +161,9 @@ func Default() Config {
 		PolicyGroup:                  "",
 		Policyfiles:                  make([]string, 0),
 		PolicyfilePercentage:         0.5,
+		PrecreateRate:                100,
+		PrecreateConcurrency:         50,
+		PrecreateVerify:              true,
 		EnableCompliancePhase:        false,
 		CompliancePhasePercentage:    1.0,
 		Matrix: &Matrix{
@@ -337,6 +349,28 @@ func PrintSampleConfig() {
 # which will force every chef-client run to be from a new node/client.
 
 # node_replacement_rate = 0.0
+
+# Pre-creating nodes: "chef-load precreate" creates num_nodes clients and nodes on the
+# Chef Server at a controlled pace and records them in a nodes file. "chef-load start"
+# then simulates chef-client runs from those existing nodes instead of creating new ones.
+#
+# nodes_file is the nodes file written by "chef-load precreate" and read by "chef-load start".
+# When it is not set, the file is "<node_name_prefix>-nodes.jsonl" in the same directory as
+# this config file. "chef-load start" only uses a nodes file when nodes_file is set or
+# use_precreated_nodes is true.
+# nodes_file = "/path/to/chef-load-nodes.jsonl"
+# use_precreated_nodes = false
+
+# Maximum number of nodes "chef-load precreate" creates per second (0 = unlimited). The rate
+# is automatically reduced while the server returns errors or throttles requests.
+# precreate_rate = 100
+
+# Maximum number of nodes "chef-load precreate" works on at the same time.
+# precreate_concurrency = 50
+
+# When true, "chef-load precreate" checks the server (GET) for each client and node first and
+# only creates what is missing. Set to false to skip the checks on a new, empty organization.
+# precreate_verify = true
 
 # load_mode controls which chef-client API flow is simulated for each node.
 # Options are:
