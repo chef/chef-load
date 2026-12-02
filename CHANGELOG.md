@@ -1,5 +1,33 @@
 # chef-load Change Log 
 
+## Unreleased
+
+* Add `chef-load precreate` to create clients and nodes ahead of time at a controlled, adaptive rate (`--rate`, `--concurrency`, `--verify`), resumable, writing a JSON Lines nodes file
+* Add `chef-load start --nodes_file` / `--use_precreated_nodes` to run sustained load from precreated nodes (no client or node creation, policy or run list taken from the file)
+* `precreate` retries transient 403 responses (returned by an overloaded Chef Server) and fails fast on a persistent one
+* Fix the Windows build (`SIGUSR1` does not exist on Windows); chef-load now builds for Windows
+* Add tests for the `commands` package, including end-to-end `precreate` and `start --use_precreated_nodes` runs against a fake Chef Server
+* Name generated nodes zero-based (`<prefix>-0`) in `generate` and the liveness agent, matching `start`
+* Share one HTTP client and connection pool across all simulated runs and cache sample JSON files, instead of building a new client and re-reading files on every run
+* Check errors for API client creation, private key reads and request creation instead of continuing with an empty key or nil client
+* Collapse `clients/<prefix>-N` in the API request profile like `nodes/<prefix>-N`
+* Update Go to 1.27.4 and all dependencies to their latest versions; `vendor/` is no longer tracked in git
+* `habitat/plan.sh` is blocked until `core/go1_27` exists (see the comment in the plan)
+
+## 4.0.0 (2026-04-09)
+
+4.0.0 is the first tagged release since 3.0.0 and includes all changes made in between.
+
+* Add policyfile load mode (`load_mode`, `policy_name`, `policy_group`, `policyfiles`, `policyfile_percentage`)
+* Add simulation of the chef-client compliance phase (`enable_compliance_phase`, `compliance_phase_percentage`)
+* Fix Automate UUID generation when `skip_client_creation` is used
+* Add the `start`, `generate`, `init` and `version` sub-commands
+* Add Chef Actions and liveness agent data, and a compliance report generator
+* Add loading of historical data (`days_back`, `threads`, `sleep_time_on_failure`) with the `generate` command
+* Add `node_replacement_rate`, `skip_client_creation`, `run_lists`, `api_get_requests` and tag generation
+* Add a Habitat plan and Expeditor build pipeline; build with Go modules and vendored dependencies
+* Update Go to 1.24
+
 ## 3.0.0 (2017-08-31)
 
 * Make chef-load a blind load tester; gracefully ignore API errors; issue #12

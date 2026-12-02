@@ -25,12 +25,17 @@ import (
 
 	"github.com/go-chef/chef"
 	"github.com/google/uuid"
+	log "github.com/sirupsen/logrus"
 )
 
-func ChefClientRun(config *Config, nodeName string, firstRun bool, requests chan *request, done chan int, nodeNumber uint32) {
+// ChefClientRun simulates one chef-client run for n. When n.Spec is set the
+// node's identity (policy or run_list/environment) comes from it instead of
+// being picked at random, and the node is expected to already exist.
+func ChefClientRun(config *Config, n runner, requests chan *request, done chan int, nodeNumber uint32) {
+	nodeName, firstRun := n.NodeName, n.FirstRun
 	var (
 		nodeClient             chef.Client
-		ohaiJSON               = map[string]interface{}{}
+		ohaiJSON               map[string]interface{}
 		convergeJSON           = map[string]interface{}{}
 		complianceJSON         = map[string]interface{}{}
 		chefEnvironment        = config.ChefEnvironment
@@ -87,6 +92,15 @@ func ChefClientRun(config *Config, nodeName string, firstRun bool, requests chan
 	case "mixed":
 		usePolicyfile = float64(nodeNumber)/float64(config.NumNodes) < config.PolicyfilePercentage
 	}
+	if n.Spec != nil {
+		// A pre-created node keeps the identity it was created with.
+		usePolicyfile = n.Spec.UsesPolicyfile()
+		if !usePolicyfile {
+			chefEnvironment = n.Spec.Environment
+			runList = parseRunList(n.Spec.RunList)
+			runLists = nil
+		}
+	}
 
 	// When multiple policyfiles are configured, pick one at random for this run.
 	// This mirrors how run_lists works for legacy nodes — each simulated run
@@ -96,6 +110,10 @@ func ChefClientRun(config *Config, nodeName string, firstRun bool, requests chan
 	activePolicyGroup := config.PolicyGroup
 	if len(config.Policyfiles) > 0 {
 		activePolicyName = config.Policyfiles[rand.Intn(len(config.Policyfiles))]
+	}
+	if n.Spec != nil && usePolicyfile {
+		activePolicyName = n.Spec.PolicyName
+		activePolicyGroup = n.Spec.PolicyGroup
 	}
 
 	// For policyfile nodes update nodeDetails to carry the real policy identity
@@ -119,12 +137,14 @@ func ChefClientRun(config *Config, nodeName string, firstRun bool, requests chan
 	defer closer()
 
 	if config.RunChefClient {
-		nodeClient = getAPIClient(config.ClientName, config.ClientKey, config.ChefServerURL)
+		var err error
+		nodeClient, err = getAPIClient(config.ClientName, config.ClientKey, config.ChefServerURL)
+		if err != nil {
+			log.WithFields(log.Fields{"node_name": nodeName, "error": err}).Error("Skipping chef-client run")
+			return
+		}
 	}
 
-	if config.OhaiJSONFile != "" {
-		ohaiJSON = parseJSONFile(config.OhaiJSONFile)
-	}
 	if config.ConvergeStatusJSONFile != "" {
 		convergeJSON = parseJSONFile(config.ConvergeStatusJSONFile)
 	}
@@ -133,15 +153,7 @@ func ChefClientRun(config *Config, nodeName string, firstRun bool, requests chan
 		complianceJSON = parseJSONFile(config.ComplianceStatusJSONFile)
 	}
 
-	ohaiJSON["fqdn"] = nodeName
-
-	if ohaiJSON["platform"] == nil {
-		ohaiJSON["platform"] = "rhel"
-	}
-
-	if ohaiJSON["ipaddress"] == nil {
-		ohaiJSON["ipaddress"] = "169.254.169.254"
-	}
+	ohaiJSON = loadOhai(config, nodeName)
 
 	if config.RunChefClient {
 

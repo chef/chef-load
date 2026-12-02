@@ -20,9 +20,7 @@ package chef_load
 import (
 	"errors"
 	"fmt"
-	"math/rand"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -63,8 +61,6 @@ func GenerateLivenessData(config *Config, requests chan *request) error {
 		"nodes": config.NumNodes,
 	}).Info("Generating liveness agent data")
 
-	rand.Seed(time.Now().UTC().UnixNano())
-
 	dataCollectorClient, err := NewDataCollectorClient(&DataCollectorConfig{
 		Token:   config.DataCollectorToken,
 		URL:     config.DataCollectorURL,
@@ -79,8 +75,8 @@ func GenerateLivenessData(config *Config, requests chan *request) error {
 		return errors.New(fmt.Sprintf("Error parsing ChefServer URL: %+v \n", err))
 	}
 
-	for i := 1; i <= config.NumNodes; i++ {
-		nodeName := config.NodeNamePrefix + "-" + strconv.Itoa(i)
+	for i := 0; i < config.NumNodes; i++ {
+		nodeName := NodeName(config.NodeNamePrefix, i)
 		livenessPing(nodeName, chefServerURL, dataCollectorClient)
 	}
 	return nil

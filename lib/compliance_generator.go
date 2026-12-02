@@ -64,7 +64,6 @@ func generateIpAddress() string {
 }
 
 func generateSourcFqdn() string {
-	rand.Seed(time.Now().UnixNano())
 	data := []string{
 		"chefserver1.foo.bar",
 		"alex.kung.foo.arm.bar",
@@ -74,7 +73,6 @@ func generateSourcFqdn() string {
 }
 
 func generateChefOrgs() string {
-	rand.Seed(time.Now().UnixNano())
 	data := []string{
 		"org1",
 		"org2",
@@ -91,7 +89,6 @@ func generateChefOrgs() string {
 }
 
 func generateChefTags() []string {
-	rand.Seed(time.Now().UnixNano())
 	data := []string{
 		"tag1",
 		"tag2",
@@ -110,7 +107,6 @@ func generateChefTags() []string {
 }
 
 func generatePolicyGroup() string {
-	rand.Seed(time.Now().UnixNano())
 	data := []string{
 		"policy.group1",
 		"policy.group2",
@@ -121,7 +117,6 @@ func generatePolicyGroup() string {
 }
 
 func generatePolicyName() string {
-	rand.Seed(time.Now().UnixNano())
 	data := []string{
 		"policy.name1",
 		"policy.name2",
@@ -184,7 +179,7 @@ func loadSampleReport(config *Config, platform string, format string) map[string
 	return complianceJSON
 }
 
-//func generate_reports(nodes []NodeDetails, platforms []string, simulation, handler) {
+// func generate_reports(nodes []NodeDetails, platforms []string, simulation, handler) {
 func generateReports(config *Config, nodes []NodeDetails, requests chan *request) {
 	endTime := time.Now().UTC()
 
