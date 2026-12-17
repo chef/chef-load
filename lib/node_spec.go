@@ -148,7 +148,7 @@ func newNodeSpec(config *Config, index int) NodeSpec {
 		spec.PolicyGroup = config.PolicyGroup
 		spec.PolicyName = config.PolicyName
 		if len(config.Policyfiles) > 0 {
-			spec.PolicyName = config.Policyfiles[rand.Intn(len(config.Policyfiles))]
+			spec.PolicyName = config.Policyfiles[rand.Intn(len(config.Policyfiles))] //nolint:gosec
 		}
 		return spec
 	}
@@ -156,7 +156,7 @@ func newNodeSpec(config *Config, index int) NodeSpec {
 	spec.Environment = config.ChefEnvironment
 	runList := config.RunList
 	if len(config.RunLists) > 0 {
-		runList = config.RunLists[rand.Intn(len(config.RunLists))]
+		runList = config.RunLists[rand.Intn(len(config.RunLists))] //nolint:gosec
 	}
 	spec.RunList = append([]string{}, runList...)
 	return spec
@@ -258,21 +258,21 @@ type manifestWriter struct {
 // is empty) the header is written first. When m is non-nil the file is first
 // truncated to m.validSize to drop a partial trailing line.
 func openManifestWriter(path string, header ManifestHeader, m *Manifest) (*manifestWriter, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec
 		return nil, err
 	}
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644) //nolint:gosec
 	if err != nil {
 		return nil, err
 	}
 	if m != nil {
 		if err := f.Truncate(m.validSize); err != nil {
-			f.Close()
+			_ = f.Close()
 			return nil, err
 		}
 	}
 	if _, err := f.Seek(0, io.SeekEnd); err != nil {
-		f.Close()
+		_ = f.Close()
 		return nil, err
 	}
 
@@ -287,11 +287,11 @@ func openManifestWriter(path string, header ManifestHeader, m *Manifest) (*manif
 		header.Type = recordTypeHeader
 		header.Version = ManifestVersion
 		if err := mw.write(header); err != nil {
-			f.Close()
+			_ = f.Close()
 			return nil, err
 		}
 		if err := mw.flushLocked(); err != nil {
-			f.Close()
+			_ = f.Close()
 			return nil, err
 		}
 	}

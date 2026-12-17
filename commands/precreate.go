@@ -24,10 +24,11 @@ import (
 	"os/signal"
 	"syscall"
 
-	chef_load "github.com/chef/chef-load/lib"
 	log "github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+
+	chef_load "github.com/chef/chef-load/v4/lib"
 )
 
 var precreateCmd = &cobra.Command{
@@ -83,7 +84,13 @@ func init() {
 	precreateCmd.Flags().Float64("rate", 100, "Maximum nodes created per second (0 = unlimited). Reduced automatically when the server returns errors")
 	precreateCmd.Flags().Int("concurrency", 50, "Maximum number of nodes being created at the same time")
 	precreateCmd.Flags().Bool("verify", true, "Check the server for each client and node before creating it")
-	viper.BindPFlag("precreate_rate", precreateCmd.Flags().Lookup("rate"))
-	viper.BindPFlag("precreate_concurrency", precreateCmd.Flags().Lookup("concurrency"))
-	viper.BindPFlag("precreate_verify", precreateCmd.Flags().Lookup("verify"))
+	if err := viper.BindPFlag("precreate_rate", precreateCmd.Flags().Lookup("rate")); err != nil {
+		log.WithField("error", err).Fatal("Failed to bind precreate flag")
+	}
+	if err := viper.BindPFlag("precreate_concurrency", precreateCmd.Flags().Lookup("concurrency")); err != nil {
+		log.WithField("error", err).Fatal("Failed to bind precreate flag")
+	}
+	if err := viper.BindPFlag("precreate_verify", precreateCmd.Flags().Lookup("verify")); err != nil {
+		log.WithField("error", err).Fatal("Failed to bind precreate flag")
+	}
 }

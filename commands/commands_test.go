@@ -22,10 +22,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	chef_load "github.com/chef/chef-load/lib"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	chef_load "github.com/chef/chef-load/v4/lib"
 )
 
 // The CLI tests re-run this test binary as chef-load: when CHEF_LOAD_RUN_MAIN is

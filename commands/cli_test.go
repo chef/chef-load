@@ -34,16 +34,17 @@ import (
 	"testing"
 	"time"
 
-	chef_load "github.com/chef/chef-load/lib"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	chef_load "github.com/chef/chef-load/v4/lib"
 )
 
 // runCLI runs chef-load (this test binary, see TestMain) with args and returns
 // its combined output and exit code.
 func runCLI(t *testing.T, args ...string) (string, int) {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], args...)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], args...)
 	cmd.Env = append(os.Environ(), "CHEF_LOAD_RUN_MAIN=1", "HOME="+t.TempDir())
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
@@ -219,7 +220,7 @@ func TestCLI_PrecreateThenStartUsesExistingNodes(t *testing.T) {
 	srv.creates = 0
 	srv.mu.Unlock()
 
-	cmd := exec.Command(os.Args[0], "start", "--config", cfg, "--use_precreated_nodes", "--interval", "1")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "start", "--config", cfg, "--use_precreated_nodes", "--interval", "1")
 	cmd.Env = append(os.Environ(), "CHEF_LOAD_RUN_MAIN=1", "HOME="+t.TempDir())
 	var buf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf

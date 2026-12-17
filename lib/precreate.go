@@ -217,7 +217,7 @@ func validatePrecreateConfig(config *Config) error {
 }
 
 // run feeds node indexes to the workers until all are done, the context is
-// cancelled, or too many nodes in a row fail.
+// canceled, or too many nodes in a row fail.
 func (p *precreator) run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -311,7 +311,7 @@ func (p *precreator) precreateNode(ctx context.Context, index int) bool {
 
 	clientExists := false
 	if p.verify {
-		status, _, err := p.call(ctx, name, "GET", "clients/"+name, nil, nil)
+		status, err := p.call(ctx, name, "GET", "clients/"+name, nil, nil)
 		if err != nil {
 			return p.fail(name, "check client", err)
 		}
@@ -322,7 +322,7 @@ func (p *precreator) precreateNode(ctx context.Context, index int) bool {
 		if p.config.ChefServerCreatesClientKey {
 			body["create_key"] = true
 		}
-		status, _, err := p.call(ctx, name, "POST", "clients", body, nil)
+		status, err := p.call(ctx, name, "POST", "clients", body, nil)
 		if err != nil {
 			return p.fail(name, "create client", err)
 		}
@@ -332,7 +332,7 @@ func (p *precreator) precreateNode(ctx context.Context, index int) bool {
 	nodeExists := false
 	if p.verify {
 		var serverNode chef.Node
-		status, _, err := p.call(ctx, name, "GET", "nodes/"+name, nil, &serverNode)
+		status, err := p.call(ctx, name, "GET", "nodes/"+name, nil, &serverNode)
 		if err != nil {
 			return p.fail(name, "check node", err)
 		}
@@ -345,11 +345,8 @@ func (p *precreator) precreateNode(ctx context.Context, index int) bool {
 		}
 	}
 	if !nodeExists {
-		body, err := p.buildNode(ctx, spec)
-		if err != nil {
-			return p.fail(name, "build node", err)
-		}
-		status, _, err := p.call(ctx, name, "POST", "nodes", body, nil)
+		body := p.buildNode(ctx, spec)
+		status, err := p.call(ctx, name, "POST", "nodes", body, nil)
 		if err != nil {
 			return p.fail(name, "create node", err)
 		}
@@ -384,29 +381,29 @@ func (p *precreator) fail(name, what string, err error) bool {
 // up to maxForbiddenAttempts times because a loaded server returns it
 // transiently; 404 and 409 are returned as normal statuses; any other status
 // is an error.
-func (p *precreator) call(ctx context.Context, nodeName, method, url string, body, v interface{}) (int, *http.Response, error) {
+func (p *precreator) call(ctx context.Context, nodeName, method, url string, body, v interface{}) (int, error) {
 	delay := retryBaseDelay
 	var lastErr error
 	for attempt := 1; attempt <= maxRequestAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
-			return 0, nil, err
+			return 0, err
 		}
-		res, err := apiRequest(p.client, nodeName, p.config.ChefVersion, method, url, body, v, nil, p.requests)
+		res, err := apiRequest(p.client, nodeName, p.config.ChefVersion, method, url, body, v, nil, p.requests) //nolint:bodyclose
 		status := 0
 		if res != nil {
 			status = res.StatusCode
 		}
 		switch {
 		case err == nil:
-			return status, res, nil
+			return status, nil
 		case status == http.StatusNotFound || status == http.StatusConflict:
-			return status, res, nil
+			return status, nil
 		case status == http.StatusForbidden && attempt < maxForbiddenAttempts:
 			// An overloaded Chef Server can answer 403 when its authz lookup
 			// times out, so retry a few times. A real permission problem
 			// returns 403 every time and fails after maxForbiddenAttempts.
 		case res != nil && status >= 400 && status < 500 && status != http.StatusTooManyRequests && status != http.StatusRequestTimeout:
-			return status, res, fmt.Errorf("%s %s: HTTP %d", method, url, status)
+			return status, fmt.Errorf("%s %s: HTTP %d", method, url, status)
 		}
 		// Transport error, 403 under load, 408, 429 or 5xx: back off and retry.
 		lastErr = err
@@ -419,22 +416,22 @@ func (p *precreator) call(ctx context.Context, nodeName, method, url string, bod
 			}
 			select {
 			case <-ctx.Done():
-				return 0, nil, ctx.Err()
+				return 0, ctx.Err()
 			case <-time.After(sleep):
 			}
 		}
 	}
-	return 0, nil, fmt.Errorf("%s %s: giving up after %d attempts: %w", method, url, maxRequestAttempts, lastErr)
+	return 0, fmt.Errorf("%s %s: giving up after %d attempts: %w", method, url, maxRequestAttempts, lastErr)
 }
 
 // buildNode returns the full node object created on the server: ohai automatic
 // attributes, the policy or run_list/environment assignment, and tags.
-func (p *precreator) buildNode(ctx context.Context, spec NodeSpec) (chef.Node, error) {
+func (p *precreator) buildNode(ctx context.Context, spec NodeSpec) chef.Node {
 	var policy *PolicyDocument
 	if spec.UsesPolicyfile() {
 		policy = p.policyFor(ctx, spec)
 	}
-	return buildPrecreatedNode(p.config, spec, policy), nil
+	return buildPrecreatedNode(p.config, spec, policy)
 }
 
 // policyFor fetches (once per policy) the policy document so that precreated
@@ -449,7 +446,7 @@ func (p *precreator) policyFor(ctx context.Context, spec NodeSpec) *PolicyDocume
 		return doc
 	}
 	var doc PolicyDocument
-	status, _, err := p.call(ctx, spec.Name, "GET", "policy_groups/"+spec.PolicyGroup+"/policies/"+spec.PolicyName, nil, &doc)
+	status, err := p.call(ctx, spec.Name, "GET", "policy_groups/"+spec.PolicyGroup+"/policies/"+spec.PolicyName, nil, &doc)
 	if err != nil || status != http.StatusOK {
 		log.WithFields(log.Fields{"policy_group": spec.PolicyGroup, "policy_name": spec.PolicyName, "status": status, "error": err}).
 			Warn("Could not fetch policy document; nodes will be created without policy revision and recipes")

@@ -1,5 +1,5 @@
 //
-// Copyright:: Copyright 2017-2018 Chef Software, Inc.
+// Copyright:: Copyright 2026 Progress Software Corporation, Inc.
 // License:: Apache License, Version 2.0
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -57,7 +57,7 @@ func apiRequest(nodeClient chef.Client, nodeName, chefVersion, method, url strin
 	}
 	t0 := time.Now()
 	res, err := nodeClient.Do(req, v)
-	request_time := time.Now().Sub(t0)
+	requestTime := time.Since(t0)
 	statusCode := 999
 	if res != nil {
 		defer res.Body.Close()
@@ -75,7 +75,7 @@ func apiRequest(nodeClient chef.Client, nodeName, chefVersion, method, url strin
 		"method":               req.Method,
 		"url":                  req.URL.String(),
 		"status_code":          statusCode,
-		"request_time_seconds": float64(request_time.Nanoseconds()/1e6) / 1000,
+		"request_time_seconds": float64(requestTime.Nanoseconds()/1e6) / 1000,
 	}).Info("API Request")
 
 	if err != nil {
@@ -83,7 +83,7 @@ func apiRequest(nodeClient chef.Client, nodeName, chefVersion, method, url strin
 	}
 
 	// Drain the body so the underlying connection can be reused.
-	io.Copy(io.Discard, res.Body)
+	_, _ = io.Copy(io.Discard, res.Body)
 	return res, err
 }
 
@@ -156,7 +156,7 @@ func getAPIClient(clientName, privateKeyPath, chefServerURL string) (chef.Client
 }
 
 func getPrivateKey(privateKeyPath string) (string, error) {
-	fileContent, err := os.ReadFile(privateKeyPath)
+	fileContent, err := os.ReadFile(privateKeyPath) //nolint:gosec
 	if err != nil {
 		return "", fmt.Errorf("could not read private key %s: %w", privateKeyPath, err)
 	}
@@ -216,7 +216,7 @@ func parseJSONFile(jsonFile string) map[string]interface{} {
 type amountOfRequests map[request]uint64
 
 var bookshelfRE = regexp.MustCompile("/bookshelf/.*")
-var nodeRE = regexp.MustCompile("(/(?:nodes|clients)/.*-)\\d+(/.*)?")
+var nodeRE = regexp.MustCompile(`(/(?:nodes|clients)/.*-)\d+(/.*)?`)
 var rolesRE = regexp.MustCompile("/roles/.*")
 
 func (a amountOfRequests) addRequest(req request) {
