@@ -345,7 +345,7 @@ Do this in two steps:
 2. `chef-load start --nodes_file <file>` (or `--use_precreated_nodes`) simulates chef-client runs from those
    existing nodes. It never creates clients or nodes, and `node_replacement_rate` is ignored.
 
-```
+```sh
 # 1. create 100,000 clients and nodes (the time depends on how fast your server accepts them, see "Pacing")
 chef-load precreate --config chef-load.toml --num_nodes 100000
 
@@ -363,7 +363,7 @@ and reused on every later run, so a node keeps its identity. The same `load_mode
 `precreate` will not overwhelm the server:
 
 | Setting | Flag | Default | Meaning |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `precreate_rate` | `--rate` | 100 | Maximum nodes created per second. `0` means unlimited. |
 | `precreate_concurrency` | `--concurrency` | 50 | Maximum nodes being created at the same time. |
 | `precreate_verify` | `--verify` | true | `GET` each client and node first and create only what is missing. |
@@ -391,7 +391,7 @@ The nodes file defaults to `<node_name_prefix>-nodes.jsonl` in the **same direct
 (or in `$HOME` when no config file is used). Override it with `nodes_file` / `--nodes_file`. It is a JSON Lines file:
 a header line followed by one line per node.
 
-```
+```json
 {"type":"header","version":1,"node_name_prefix":"chef-load","num_nodes":100000,"load_mode":"policyfile","policy_group":"production","chef_server_url":"https://chef.example.com/organizations/demo/","created_at":"2026-12-01T20:24:21Z"}
 {"type":"node","name":"chef-load-0","index":0,"mode":"policyfile","policy_name":"base","policy_group":"production"}
 {"type":"node","name":"chef-load-1","index":1,"mode":"legacy","run_list":["role[web]"],"environment":"_default"}

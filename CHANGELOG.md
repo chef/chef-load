@@ -1,16 +1,10 @@
 # chef-load Change Log
 
-## 4.0.0 (2026-04-09)
-
-* Added support for policyfile based load simulations
-* Added compliance phase reporting capability to load simulations
-
 ## Unreleased
 
 * Add `chef-load precreate` to create clients and nodes ahead of time at a controlled, adaptive rate (`--rate`, `--concurrency`, `--verify`), resumable, writing a JSON Lines nodes file
 * Add `chef-load start --nodes_file` / `--use_precreated_nodes` to run sustained load from precreated nodes (no client or node creation, policy or run list taken from the file)
 * `precreate` retries transient 403 responses (returned by an overloaded Chef Server) and fails fast on a persistent one
-* Fix the Windows build (`SIGUSR1` does not exist on Windows); chef-load now builds for Windows
 * Add tests for the `commands` package, including end-to-end `precreate` and `start --use_precreated_nodes` runs against a fake Chef Server
 * Name generated nodes zero-based (`<prefix>-0`) in `generate` and the liveness agent, matching `start`
 * Share one HTTP client and connection pool across all simulated runs and cache sample JSON files, instead of building a new client and re-reading files on every run

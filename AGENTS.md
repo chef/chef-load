@@ -1,12 +1,12 @@
 # AGENTS.md
 
 chef-load simulates Chef Infra Client API traffic against a Chef Infra Server and/or a Chef Automate
-(data collector) server. Go module `github.com/chef/chef-load`; the Go version is whatever `go.mod` says.
+(data collector) server. Go module `github.com/chef/chef-load/v4`; the Go version is whatever `go.mod` says.
 
 ## Layout
 
 | Path | Purpose |
-|---|---|
+| --- | --- |
 | `main.go` | Calls `commands.Execute()` |
 | `commands/` | cobra commands (`start`, `generate`, `precreate`, `init`, `version`). `root.go` holds global flags and `configFromViper()` |
 | `lib/config.go` | `Config` struct, `Default()`, and the sample config printed by `chef-load init` |
@@ -21,7 +21,7 @@ chef-load simulates Chef Infra Client API traffic against a Chef Infra Server an
 
 ## Commands
 
-```
+```sh
 go build ./...                    # build
 go vet ./... && gofmt -l .        # must print nothing from gofmt
 go test -race -count=1 ./...      # unit tests (no network, no real Chef Server needed). commands/ re-runs the test binary as chef-load (see TestMain)
