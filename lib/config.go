@@ -264,7 +264,7 @@ func PrintSampleConfig() {
 
 # This prefix will go at the beginning of each node name.
 # This enables running multiple instances of chef-load without affecting each others' nodes
-# For example, a value of "chef-load" will result in nodes named "chef-load-1", "chef-load-2", ...
+# For example, a value of "chef-load" will result in nodes named "chef-load-0", "chef-load-1", ...
 # node_name_prefix = "chef-load"
 
 # Chef environment used for each node

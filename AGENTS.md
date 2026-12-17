@@ -31,7 +31,7 @@ make bin                          # linux/amd64 binary into bin/ (GOOS/GOARCH ov
 ```
 
 `vendor/` is **not** tracked in git (it is in `.gitignore`). Do not re-add it or reintroduce `-mod=vendor`.
-`habitat/plan.sh` is known to be blocked until Habitat publishes a Go package matching `go.mod` (see the comment there).
+`habitat/plan.sh` builds with `core/go27` and downloads modules (network needed in the studio). When `go.mod` moves to a newer Go line, change the Go package in the plan to match. `GOTOOLCHAIN=local` makes a too-old Go fail instead of fetching another toolchain.
 
 ## Conventions
 
@@ -71,7 +71,7 @@ make bin                          # linux/amd64 binary into bin/ (GOOS/GOARCH ov
 - Many `// TODO: Check errors` spots remain around data-collector client creation in `lib/chef_client_run.go` and `lib/service.go`.
 - Command code still uses `log.Fatal` / `os.Exit` directly (the CLI tests run the real binary to cover those paths), and an unknown sub-command is silently ignored with exit 0.
 - The liveness agent starts one goroutine per ping with no bound.
-- `lib/version.go`, `habitat/plan.sh` and the git tags are updated by hand and can drift.
+- `lib/version.go` and `habitat/plan.sh` are updated by release-please (the `x-release-please-version` marker on the version line). Release binaries are stamped through `-ldflags -X github.com/chef/chef-load/v4/lib.VERSION`; the path must include `/v4` or the flag silently does nothing, and the release workflow fails if the binary reports the wrong version.
 - The default `DataCollectorToken` in `lib/config.go` is the well-known Automate test token, not a secret.
 
 ## Do not

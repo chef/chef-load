@@ -11,7 +11,9 @@
 * Check errors for API client creation, private key reads and request creation instead of continuing with an empty key or nil client
 * Collapse `clients/<prefix>-N` in the API request profile like `nodes/<prefix>-N`
 * Update Go to 1.27.4 and all dependencies to their latest versions; `vendor/` is no longer tracked in git
-* `habitat/plan.sh` is blocked until `core/go1_27` exists (see the comment in the plan)
+* `habitat/plan.sh` builds with `core/go27`, sets a build environment for downloaded modules and pins `GOTOOLCHAIN=local`; the Habitat service can set `nodes_file` and `use_precreated_nodes`
+* Release binaries now report the release version: the build stamped it through the pre-`/v4` module path, which was silently ignored, so they would have reported `4.0.0`. The release workflow now checks the version, and `make bin VERSION=x.y.z` stamps it too
+* release-please now also updates `pkg_version` in `habitat/plan.sh`
 
 ## 4.0.0 (2026-04-09)
 

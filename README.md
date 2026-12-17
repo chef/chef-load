@@ -28,7 +28,9 @@ Make sure the maximum number of open file descriptors is set to `unlimited`. Thi
 
 Prebuilt chef-load binary files are available on chef-load's "Releases" page.
 
-<https://github.com/jeremiahsnapp/chef-load/releases>
+<https://github.com/chef/chef-load/releases>
+
+Each release has binaries for Linux, macOS and Windows (amd64 and arm64) and a `checksums.txt` file with their SHA-256 sums.
 
 ### Install via Habitat
 
@@ -439,8 +441,6 @@ Ref: <https://golang.org/dl/>
 
 Dependencies are not vendored in git; Go downloads them on the first build (`go mod download`).
 
-_Note: `habitat/plan.sh` cannot build until Habitat publishes a `core/go1_27` package (see the comment in `plan.sh`)._
-
 Get and install chef-load
 
 ```bash
@@ -466,6 +466,10 @@ make bin GOOS=$GOOS GOARCH=$GOARCH
 ### Natively with Habitat
 
 To build chef-load using habitat you have to first, install Habitat: <https://www.habitat.sh/docs/install-habitat/>
+
+The plan builds with `core/go27` (Go 1.27.x, matching `go.mod`) and downloads the Go modules during the build,
+so the studio needs network access. When `go.mod` moves to a newer Go line, change the Go package in
+`habitat/plan.sh` (for example to `core/go28`).
 
 Get and install chef-load:
 

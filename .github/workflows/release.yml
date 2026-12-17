@@ -24,9 +24,13 @@ jobs:
 
       # Cross-compile the binary for each target platform.
       - name: Build release binaries
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          VERSION="${{ github.ref_name }}"
-          LDFLAGS="-X github.com/chef/chef-load/lib.VERSION=${VERSION}"
+          # lib/version.go holds the version without the leading "v" (tag v4.1.0 -> 4.1.0).
+          VERSION="${TAG#v}"
+          # The module path includes /v4; with any other path -X silently does nothing.
+          LDFLAGS="-X github.com/chef/chef-load/v4/lib.VERSION=${VERSION}"
 
           CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -ldflags "${LDFLAGS}" -o chef-load-linux-amd64        ./
           CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -ldflags "${LDFLAGS}" -o chef-load-linux-arm64        ./
@@ -34,6 +38,17 @@ jobs:
           CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -ldflags "${LDFLAGS}" -o chef-load-darwin-arm64       ./
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags "${LDFLAGS}" -o chef-load-windows-amd64.exe ./
           CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -ldflags "${LDFLAGS}" -o chef-load-windows-arm64.exe ./
+
+      # Fail the release if the version was not stamped into the binary.
+      - name: Check the binary reports the release version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          expected="chef-load ${TAG#v}"
+          actual="$(./chef-load-linux-amd64 version)"
+          echo "expected: ${expected}"
+          echo "actual:   ${actual}"
+          test "${actual}" = "${expected}"
 
       # Produce a SHA-256 checksum file so users can verify downloads.
       - name: Generate checksums
