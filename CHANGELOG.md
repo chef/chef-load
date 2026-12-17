@@ -1,5 +1,12 @@
 # chef-load Change Log
 
+## [4.1.0](https://github.com/chef/chef-load/compare/v4.0.0...v4.1.0) (2026-12-17)
+
+
+### Features
+
+* Add GHA testing ([b458a9b](https://github.com/chef/chef-load/commit/b458a9b79fb41c712db5197b9aee43a694a06daf))
+
 ## 4.0.0 (2026-04-09)
 
 * Added support for policyfile based load simulations
