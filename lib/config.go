@@ -90,6 +90,15 @@ type Config struct {
 	SkipClientCreation           bool       `mapstructure:"skip_client_creation"`
 	NodeReplacementRate          float64    `mapstructure:"node_replacement_rate"`
 
+	// Pre-created nodes. NodesFile is the manifest written by `chef-load
+	// precreate` and read by `chef-load start`. UsePrecreatedNodes makes start
+	// use the manifest at its default location when NodesFile is not set.
+	NodesFile            string  `mapstructure:"nodes_file"`
+	UsePrecreatedNodes   bool    `mapstructure:"use_precreated_nodes"`
+	PrecreateRate        float64 `mapstructure:"precreate_rate"`
+	PrecreateConcurrency int     `mapstructure:"precreate_concurrency"`
+	PrecreateVerify      bool    `mapstructure:"precreate_verify"`
+
 	// Policyfile simulation settings.
 	// LoadMode controls which API flow nodes simulate:
 	//   "legacy"     – traditional run-list/roles/environments (original behavior)
@@ -152,6 +161,9 @@ func Default() Config {
 		PolicyGroup:                  "",
 		Policyfiles:                  make([]string, 0),
 		PolicyfilePercentage:         0.5,
+		PrecreateRate:                100,
+		PrecreateConcurrency:         50,
+		PrecreateVerify:              true,
 		EnableCompliancePhase:        false,
 		CompliancePhasePercentage:    1.0,
 		Matrix: &Matrix{
@@ -252,7 +264,7 @@ func PrintSampleConfig() {
 
 # This prefix will go at the beginning of each node name.
 # This enables running multiple instances of chef-load without affecting each others' nodes
-# For example, a value of "chef-load" will result in nodes named "chef-load-1", "chef-load-2", ...
+# For example, a value of "chef-load" will result in nodes named "chef-load-0", "chef-load-1", ...
 # node_name_prefix = "chef-load"
 
 # Chef environment used for each node
@@ -337,6 +349,28 @@ func PrintSampleConfig() {
 # which will force every chef-client run to be from a new node/client.
 
 # node_replacement_rate = 0.0
+
+# Pre-creating nodes: "chef-load precreate" creates num_nodes clients and nodes on the
+# Chef Server at a controlled pace and records them in a nodes file. "chef-load start"
+# then simulates chef-client runs from those existing nodes instead of creating new ones.
+#
+# nodes_file is the nodes file written by "chef-load precreate" and read by "chef-load start".
+# When it is not set, the file is "<node_name_prefix>-nodes.jsonl" in the same directory as
+# this config file. "chef-load start" only uses a nodes file when nodes_file is set or
+# use_precreated_nodes is true.
+# nodes_file = "/path/to/chef-load-nodes.jsonl"
+# use_precreated_nodes = false
+
+# Maximum number of nodes "chef-load precreate" creates per second (0 = unlimited). The rate
+# is automatically reduced while the server returns errors or throttles requests.
+# precreate_rate = 100
+
+# Maximum number of nodes "chef-load precreate" works on at the same time.
+# precreate_concurrency = 50
+
+# When true, "chef-load precreate" checks the server (GET) for each client and node first and
+# only creates what is missing. Set to false to skip the checks on a new, empty organization.
+# precreate_verify = true
 
 # load_mode controls which chef-client API flow is simulated for each node.
 # Options are:

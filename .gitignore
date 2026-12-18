@@ -9,3 +9,16 @@ src
 
 
 mkmf.log
+
+# Vendored dependencies are not tracked; run `go mod download` (or `go mod vendor` locally).
+/vendor/
+
+# OS / editor files
+.DS_Store
+
+# Build and run output
+*.log
+/dist/
+
+# Nodes files written by `chef-load precreate`
+*-nodes.jsonl

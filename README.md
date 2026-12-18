@@ -28,7 +28,9 @@ Make sure the maximum number of open file descriptors is set to `unlimited`. Thi
 
 Prebuilt chef-load binary files are available on chef-load's "Releases" page.
 
-<https://github.com/jeremiahsnapp/chef-load/releases>
+<https://github.com/chef/chef-load/releases>
+
+Each release has binaries for Linux, macOS and Windows (amd64 and arm64) and a `checksums.txt` file with their SHA-256 sums.
 
 ### Install via Habitat
 
@@ -144,7 +146,8 @@ chef-load start --config chef-load.toml --enable_compliance_phase --compliance_p
 
 You can use the `--node_name_prefix` command line option to set the prefix for the node names. This
 enables easily running multiple instances of chef-load without affecting each others' nodes.
-For example, a value of "chef-load" will result in nodes named "chef-load-1", "chef-load-2", etc.
+For example, a value of "chef-load" will result in nodes named "chef-load-0", "chef-load-1", etc.
+Every command (`start`, `generate`, `precreate`) uses the same zero-based naming, so one prefix always refers to the same set of nodes.
 
 ```bash
 chef-load start --config chef-load.toml --node_name_prefix chef-load-a
@@ -330,6 +333,75 @@ class Chef
 end
 ```
 
+## Pre-creating nodes for sustained load
+
+By default `chef-load start` creates each node's client and node object during that node's first
+chef-client run. To test a Chef Infra Server that already holds a large fleet (for example 100,000
+nodes) you usually want the nodes to exist _before_ the load starts, the way they do in production
+where a provisioning system creates and bootstraps nodes over time. Otherwise the test is dominated
+by a burst of client/node creation and never looks like a steady-state workload.
+
+Do this in two steps:
+
+1. `chef-load precreate` creates the clients and nodes at a controlled pace and writes a **nodes file**.
+2. `chef-load start --nodes_file <file>` (or `--use_precreated_nodes`) simulates chef-client runs from those
+   existing nodes. It never creates clients or nodes, and `node_replacement_rate` is ignored.
+
+```sh
+# 1. create 100,000 clients and nodes (the time depends on how fast your server accepts them, see "Pacing")
+chef-load precreate --config chef-load.toml --num_nodes 100000
+
+# 2. run the sustained load from those nodes, as often as you like
+chef-load start --config chef-load.toml --use_precreated_nodes --interval 30
+```
+
+Each precreated node is a full object: ohai automatic attributes (from `ohai_json_file`), its policy name and
+group (or run list and environment), and random tags. The policy or run list chosen at creation is stored in the nodes file
+and reused on every later run, so a node keeps its identity. The same `load_mode`, `policy_name`/`policyfiles`,
+`policy_group`, `run_list`/`run_lists`, `chef_environment` and `policyfile_percentage` settings apply as for `start`.
+
+### Pacing
+
+`precreate` will not overwhelm the server:
+
+| Setting | Flag | Default | Meaning |
+| --- | --- | --- | --- |
+| `precreate_rate` | `--rate` | 100 | Maximum nodes created per second. `0` means unlimited. |
+| `precreate_concurrency` | `--concurrency` | 50 | Maximum nodes being created at the same time. |
+| `precreate_verify` | `--verify` | true | `GET` each client and node first and create only what is missing. |
+
+The rate is a ceiling, not a guarantee: the Chef Server is usually the limit. On an 8-CPU Chef Automate server
+(Chef Server 15.10) creating a node (a client plus a node) topped out at about 28 nodes/second, so 100,000 nodes would take about an hour
+even with the default 100/s. The server's load average reached about 20 on 8 CPUs during that test, and
+it recovered in a few minutes. Start with a few thousand nodes, watch the server, and size your run from the
+rate shown in the progress log (`avg_per_sec`). A bigger `--rate` or `--concurrency` will not make the server faster.
+
+When the server returns 429, 5xx or times out, the request is retried with exponential backoff and the
+rate is halved (and recovers gradually as requests succeed). If 100 nodes in a row fail, `precreate` stops and reports the failure
+instead of hammering a server that is down. 409 (already exists) counts as success. A heavily loaded Chef Server can also return transient 403 responses; those are retried up to 3 times, so a real permission problem (a bad key) still fails fast.
+
+### Resuming
+
+`precreate` is safe to interrupt (Ctrl-C) and to re-run with the same settings. It skips nodes already in the
+nodes file, and with `--verify` it re-creates any client or node that was deleted from the server. To grow the fleet,
+re-run with a larger `--num_nodes`. A nodes file is tied to its `node_name_prefix` and `chef_server_url`; `precreate`
+refuses to continue a file created for another prefix or server.
+
+### The nodes file
+
+The nodes file defaults to `<node_name_prefix>-nodes.jsonl` in the **same directory as the config file**
+(or in `$HOME` when no config file is used). Override it with `nodes_file` / `--nodes_file`. It is a JSON Lines file:
+a header line followed by one line per node.
+
+```json
+{"type":"header","version":1,"node_name_prefix":"chef-load","num_nodes":100000,"load_mode":"policyfile","policy_group":"production","chef_server_url":"https://chef.example.com/organizations/demo/","created_at":"2026-12-01T20:24:21Z"}
+{"type":"node","name":"chef-load-0","index":0,"mode":"policyfile","policy_name":"base","policy_group":"production"}
+{"type":"node","name":"chef-load-1","index":1,"mode":"legacy","run_list":["role[web]"],"environment":"_default"}
+```
+
+When `start` uses a nodes file, `num_nodes` is taken from the file. The nodes are spread evenly across `interval` like
+any other `start` run.
+
 ## Generation of nodes, actions and/or reports
 
 Chef-load can also be used to generate a subset of data into a Chef Automate server.
@@ -339,6 +411,8 @@ Chef-load can also be used to generate a subset of data into a Chef Automate ser
 ```bash
 chef-load generate --nodes 60 --data_collector_url "https://automate.example.org/data-collector/v0/"
 ```
+
+_Generated nodes are named `<node_name_prefix>-0` to `<node_name_prefix>-<N-1>`, the same as `start`._
 
 ### Generate Chef Actions
 
@@ -362,8 +436,10 @@ chef-load generate --config chef-load.toml
 
 ### Natively with Go
 
-To build chef-load you must have Go installed.
+To build chef-load you must have Go installed (the version in `go.mod`, currently 1.27.4).
 Ref: <https://golang.org/dl/>
+
+Dependencies are not vendored in git; Go downloads them on the first build (`go mod download`).
 
 Get and install chef-load
 
@@ -390,6 +466,10 @@ make bin GOOS=$GOOS GOARCH=$GOARCH
 ### Natively with Habitat
 
 To build chef-load using habitat you have to first, install Habitat: <https://www.habitat.sh/docs/install-habitat/>
+
+The plan has no Go (or glibc) dependency. It downloads the official Go toolchain that `go.mod` asks for, checks it
+against the SHA-256 published next to the archive, and builds with it (`habitat/lib/go-toolchain.sh`). It also
+downloads the Go modules, so the studio needs network access. A Go bump in `go.mod` needs no change to the plan.
 
 Get and install chef-load:
 
