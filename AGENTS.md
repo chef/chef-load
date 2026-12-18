@@ -31,7 +31,7 @@ make bin                          # linux/amd64 binary into bin/ (GOOS/GOARCH ov
 ```
 
 `vendor/` is **not** tracked in git (it is in `.gitignore`). Do not re-add it or reintroduce `-mod=vendor`.
-`habitat/plan.sh` builds with `core/go27` and downloads modules (network needed in the studio). When `go.mod` moves to a newer Go line, change the Go package in the plan to match. `GOTOOLCHAIN=local` makes a too-old Go fail instead of fetching another toolchain.
+`habitat/plan.sh` has no Go or glibc dependency: `habitat/lib/go-toolchain.sh` downloads the official Go toolchain that `go.mod` asks for (its `toolchain` line, else its `go` line), verifies the SHA-256 published at `dl.google.com/go/<file>.sha256`, and builds with it; modules are downloaded too (network needed in the studio). A Go bump in `go.mod` needs no plan change. `GOTOOLCHAIN=local` stops Go from fetching another toolchain.
 
 ## Conventions
 

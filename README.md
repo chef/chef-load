@@ -467,9 +467,9 @@ make bin GOOS=$GOOS GOARCH=$GOARCH
 
 To build chef-load using habitat you have to first, install Habitat: <https://www.habitat.sh/docs/install-habitat/>
 
-The plan builds with `core/go27` (Go 1.27.x, matching `go.mod`) and downloads the Go modules during the build,
-so the studio needs network access. When `go.mod` moves to a newer Go line, change the Go package in
-`habitat/plan.sh` (for example to `core/go28`).
+The plan has no Go (or glibc) dependency. It downloads the official Go toolchain that `go.mod` asks for, checks it
+against the SHA-256 published next to the archive, and builds with it (`habitat/lib/go-toolchain.sh`). It also
+downloads the Go modules, so the studio needs network access. A Go bump in `go.mod` needs no change to the plan.
 
 Get and install chef-load:
 
