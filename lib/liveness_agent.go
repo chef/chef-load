@@ -20,7 +20,6 @@ package chef_load
 import (
 	"fmt"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -75,8 +74,8 @@ func GenerateLivenessData(config *Config, requests chan *request) error {
 		return fmt.Errorf("error parsing ChefServer URL: %+v", err)
 	}
 
-	for i := 1; i <= config.NumNodes; i++ {
-		nodeName := config.NodeNamePrefix + "-" + strconv.Itoa(i)
+	for i := 0; i < config.NumNodes; i++ {
+		nodeName := NodeName(config.NodeNamePrefix, i)
 		if _, err := livenessPing(nodeName, chefServerURL, dataCollectorClient); err != nil {
 			log.WithField("error", err).Warn("livenessPing failed")
 		}

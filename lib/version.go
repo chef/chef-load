@@ -23,15 +23,14 @@ package chef_load
 // 2) TODO: SHA (The git sha from HEAD)
 // 3) TODO: Built time (Time we built our binary)
 //
-// We pass all these parameters through the linker:
-// => go build -ldflags "-X config.VERSION=x.x.x -X config.SHA=SHA" ...
+// Release builds pass the version through the linker (see the Makefile and
+// .github/workflows/release.yml):
+// => go build -ldflags "-X github.com/chef/chef-load/v4/lib.VERSION=x.x.x" ...
 //
-// where 'x.x.x' is the version from the VERSION file
-//
-// The following variables are just stakeholders:
-// -- DO NOT MANUALLY MODIFY THEM --
+// release-please updates VERSION (and pkg_version in habitat/plan.sh) when it
+// prepares a release, using the x-release-please-version marker.
 var (
-	VERSION string = "4.0.0"
+	VERSION string = "4.0.0" // x-release-please-version
 	//BUILD_TIME string = "DATE"
 	//SHA        string = "4f1un3"
 )

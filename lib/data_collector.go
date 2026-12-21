@@ -134,7 +134,7 @@ func (dcc *DataCollectorClient) Update(nodeName string, body interface{}) (*http
 		return res, err
 	}
 
-	_, _ = io.ReadAll(res.Body)
+	_, _ = io.Copy(io.Discard, res.Body)
 	return res, err
 }
 

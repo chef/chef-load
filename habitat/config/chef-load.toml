@@ -30,6 +30,10 @@ chef_server_creates_client_key = {{cfg.chef_server_creates_client_key}}
 enable_reporting = {{cfg.enable_reporting}}
 random_data = {{cfg.random_data}}
 liveness_agent = {{cfg.liveness_agent}}
+{{#if cfg.nodes_file ~}}
+nodes_file = "{{cfg.nodes_file}}"
+{{/if ~}}
+use_precreated_nodes = {{cfg.use_precreated_nodes}}
 
 {{#if bind.automate ~}}
   data_collector_url = "{{cfg.data_collector.protocol}}://{{bind.automate.first.sys.ip}}:{{bind.automate.first.cfg.port}}/{{cfg.data_collector.path}}"

@@ -8,6 +8,10 @@
         {
           "type": "generic",
           "path": "lib/version.go"
+        },
+        {
+          "type": "generic",
+          "path": "habitat/plan.sh"
         }
       ]
     }

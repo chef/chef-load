@@ -24,7 +24,6 @@ package chef_load
 import (
 	"fmt"
 	"math/rand"
-	"strconv"
 	"sync"
 	"time"
 
@@ -113,7 +112,10 @@ func GenerateCCRs(config *Config, requests chan *request) (err error) {
 	}
 
 	if config.RunChefClient {
-		chefClient = getAPIClient(config.ClientName, config.ClientKey, config.ChefServerURL)
+		chefClient, err = getAPIClient(config.ClientName, config.ClientKey, config.ChefServerURL)
+		if err != nil {
+			return err
+		}
 	}
 
 	log.WithFields(log.Fields{
@@ -156,7 +158,7 @@ func GenerateCCRs(config *Config, requests chan *request) (err error) {
 				if nodeNum >= config.NumNodes {
 					break
 				}
-				nodeName := config.NodeNamePrefix + "-" + strconv.Itoa(nodeNum+1)
+				nodeName := NodeName(config.NodeNamePrefix, nodeNum)
 				channels[i] = ccr(config, chefClient, nodeName, requests)
 			}
 
