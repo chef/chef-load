@@ -31,6 +31,10 @@ env:
   HAB_LICENSE: accept-no-persist
   HAB_NONINTERACTIVE: "true"
   HAB_NOCOLORING: "true"
+  # The hab 2.2 studio is not in the base channel yet: bootstrap it from dev, as
+  # habitat-sh/habitat does for its own aarch64-windows builds. Remove once hab 2.2
+  # is released.
+  HAB_BOOTSTRAP_CHANNEL: dev
 
 jobs:
   publish:

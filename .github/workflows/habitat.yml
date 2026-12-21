@@ -113,7 +113,12 @@ jobs:
       - name: Build the package
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          MATRIX_TARGET: ${{ matrix.target }}
         run: |
+          # aarch64-windows: the hab 2.2 studio is not in the base channel yet (see the
+          # install step), so bootstrap it from dev. Remove once hab 2.2 is released.
+          if ($env:MATRIX_TARGET -eq 'aarch64-windows') { $env:HAB_BOOTSTRAP_CHANNEL = 'dev' }
           hab origin key generate chef
           hab pkg build habitat
 
