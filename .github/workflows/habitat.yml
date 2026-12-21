@@ -88,7 +88,10 @@ jobs:
         run: |
           Set-ExecutionPolicy Bypass -Scope Process -Force
           [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-          Invoke-Expression ((New-Object System.Net.WebClient).DownloadString('https://raw.githubusercontent.com/habitat-sh/habitat/main/components/hab/install.ps1'))
+          # aarch64-windows: hab is not in the stable channel yet (hab 2.2), so install it
+          # from dev, as habitat-sh/habitat does for its own builds. Use stable once released.
+          $channel = '${{ matrix.target == 'aarch64-windows' && 'dev' || 'stable' }}'
+          & ([scriptblock]::Create((New-Object System.Net.WebClient).DownloadString('https://raw.githubusercontent.com/habitat-sh/habitat/main/components/hab/install.ps1'))) -Channel $channel
           # The installer edits the machine PATH, which the later steps of this job
           # do not see: put its directory on the PATH of the next steps.
           $habDir = 'C:\ProgramData\Habitat'
