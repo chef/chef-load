@@ -1,0 +1,12 @@
+# Chef Habitat build targets, read by Expeditor's habitat/build pipeline.
+# habitat/plan.sh builds x86_64-linux, aarch64-linux and aarch64-darwin;
+# habitat/plan.ps1 builds the Windows targets.
+[chef-load]
+build_targets = [
+  "x86_64-linux",
+  "aarch64-linux",
+  "x86_64-windows",
+  "aarch64-darwin",
+  # aarch64-windows is not built by Expeditor: it is built and published by
+  # .github/workflows/habitat-aarch64-windows.yml (habitat/plan.ps1 builds it).
+]

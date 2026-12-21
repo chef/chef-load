@@ -1,4 +1,7 @@
 # shellcheck shell=bash disable=SC2034,SC2154
+# Chef Habitat plan for chef-load: x86_64-linux, aarch64-linux and aarch64-darwin
+# (the same plan; Habitat builds each target natively). habitat/plan.ps1 builds the
+# Windows packages. The targets are listed in ../.bldr.toml. See README.md.
 # The Chef Habitat stable channel is deprecated: resolve build dependencies from base-2025.
 export HAB_BLDR_CHANNEL="base-2025"
 export HAB_REFRESH_CHANNEL="base-2025"
@@ -15,12 +18,10 @@ pkg_deps=()
 # Go is not a build dependency either: the build downloads the official toolchain
 # that go.mod asks for (see habitat/lib/go-toolchain.sh).
 pkg_build_deps=(
-    core/bash
     core/cacerts
     core/coreutils
     core/curl
     core/gzip
-    core/make
     core/tar
 )
 
@@ -50,11 +51,22 @@ do_build() {
 }
 
 do_install() {
-  build_line "copying binary: $PLAN_CONTEXT"
+  local reported
+  build_line "building chef-load for $gp_go_os/$gp_go_arch"
+  mkdir -p "${pkg_prefix}/bin"
   (
-    cd "$PLAN_CONTEXT/../" || exit 1
-    make bin BIN="${pkg_prefix}/bin/" GOOS="$gp_go_os" GOARCH="$gp_go_arch" VERSION="${pkg_version}"
-  )
+    cd "$gp_repo_root" || exit 1
+    CGO_ENABLED=0 GOOS="$gp_go_os" GOARCH="$gp_go_arch" \
+      go build -ldflags "-X github.com/chef/chef-load/v4/lib.VERSION=${pkg_version}" \
+      -o "${pkg_prefix}/bin/chef-load" ./
+  ) || exit_with "go build failed" 1
+
+  # The package is built natively, so the binary can be run to prove it is the
+  # one for this release (the -X path must include /v4 or it silently does nothing).
+  reported="$("${pkg_prefix}/bin/chef-load" version)"
+  build_line "chef-load version: $reported"
+  [[ $reported == *"${pkg_version}"* ]] ||
+    exit_with "chef-load reports '$reported', expected version ${pkg_version}" 1
 }
 
 do_strip() {

@@ -1,23 +1,33 @@
 ---
 github:
-  # This deletes the GitHub PR branch after successfully merged into the release
+  # This deletes the GitHub PR branch after successfully merged into the release branch
   delete_branch_on_merge: true
 
 pipelines:
   - habitat/build:
+      env:
+        - HAB_NONINTERACTIVE: "true"
+        - HAB_NOCOLORING: "true"
+        - HAB_STUDIO_SECRET_HAB_NONINTERACTIVE: "true"
       definition: .expeditor/build.habitat.yml
 
+# Every package is published to unstable when it is built. The Chef Habitat
+# stable channel is deprecated and not used: packages are then promoted to base-2025.
 artifact_channels:
   - unstable
-  - stable
+  - base-2025
 
 subscriptions:
-  - workload: project_promoted:{{agent_id}}:*
-    actions:
-      - built_in:promote_habitat_packages
+  # Build and publish the Habitat packages (the targets are in .bldr.toml) when a
+  # pull request is merged to main, including release-please's release PR.
   - workload: pull_request_merged:{{github_repo}}:{{release_branch}}:*
     actions:
       - trigger_pipeline:habitat/build:
           ignore_labels:
             - "Expeditor: Skip Habitat"
             - "Expeditor: Skip All"
+
+  # Promote every built package from unstable to base-2025 once all targets are published.
+  - workload: buildkite_hab_build_group_published:{{agent_id}}:*
+    actions:
+      - built_in:promote_habitat_packages
