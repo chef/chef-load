@@ -68,6 +68,19 @@ chef-load init > chef-load.toml
 
 chef-load logs all API requests in the file specified by the `log_file` setting in the config file. The default value is `/var/log/chef-load/chef-load.log`.
 
+Every 15 seconds chef-load also writes a scheduler statistics line (`"msg":"Load stats"`) to the same file, so a reader can tell whether the configured load was actually generated and, if not, why:
+
+| Field | Meaning |
+| --- | --- |
+| `dispatched` / `runs_ended` | chef-client runs started / returned in the period |
+| `in_flight` / `in_flight_max` | runs in progress at the end of the period / at most (capped at `num_nodes`) |
+| `busy_timeouts` | 100 ms waits without a free node slot ("All clients busy") |
+| `slot_wait_seconds` | time the scheduler waited for a free node slot: every node's previous run was still in progress (slow server or network) |
+| `sleeps` / `sleep_requested_seconds` / `sleep_overshoot_seconds` / `sleep_overshoot_max_ms` | pacing sleeps, the time asked for and how much they overran: a large overrun means the load host is starved of CPU |
+| `period_seconds`, `num_nodes`, `target_per_min`, `stats_version` | period length, configuration, format version (1) |
+
+Lines with other `msg` values than `"API Request"` should be skipped by readers that count requests.
+
 Make sure `chef-load.toml` has appropriate settings for applying load to your Chef Server,
 Automate Server or both.
 

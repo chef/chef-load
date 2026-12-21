@@ -128,6 +128,13 @@ func Start(config *Config) error {
 	}
 
 	var startTime = time.Now()
+
+	// Scheduler statistics: one "Load stats" line in log_file every
+	// loadStatsInterval, so a reader can tell whether the configured load
+	// was delivered and, if not, whether runs waited for a free node slot
+	// or the scheduler woke up late.
+	stats := newLoadStats(startTime)
+	go logLoadStats(stats, loadStatsInterval, config.NumNodes, float64(config.NumNodes)/float64(config.Interval), nil)
 	// This goroutine aggregates API requests and handles and handles interrupt
 	// to display a final report.
 	go func() {
@@ -224,14 +231,22 @@ func Start(config *Config) error {
 	}
 
 	var timeout = false
+	// waitStart is when the scheduler started waiting for a free node slot:
+	// the end of its last pacing sleep. A wait across several 100 ms busy
+	// timeouts is counted once, in full, when a slot frees up.
+	var waitStart time.Time
 	//var lastRunStart = time.Now()
 	for {
 		if !timeout {
+			before := time.Now()
 			time.Sleep(delayBetweenConverges)
+			waitStart = time.Now()
+			stats.slept(delayBetweenConverges, waitStart.Sub(before))
 		}
 		select {
 		case n := <-ccrCompletion:
 			timeout = false
+			stats.waitUntil(&waitStart, time.Now())
 			if !config.SkipClientCreation && rand.Float64() < config.NodeReplacementRate { //nolint:gosec
 				nodes[n] = runner{NodeName: NodeName(config.NodeNamePrefix, nodeNameIdx), FirstRun: true}
 				nodeNameIdx++
@@ -239,10 +254,21 @@ func Start(config *Config) error {
 			// confirming that throttle effect ensures we have a maximum of NumNodes concurrent CCRs happening
 			// log.Printf("[node %s] starting CCR. Elapsed since most recent CCR on any node: %s", nodes[n].NodeName, time.Since(lastRunStart))
 			// lastRunStart = time.Now()
-			go ChefClientRun(config, nodes[n], requests, ccrCompletion, uint32(n)) //nolint:gosec
+			// Count the run when it returns (not when its slot is handed back:
+			// the slots pre-filled above are not completed runs). The runner
+			// is copied here, before FirstRun is cleared below, exactly as
+			// passing nodes[n] to the goroutine directly would.
+			run := nodes[n]
+			stats.dispatch()
+			go func() {
+				ChefClientRun(config, run, requests, ccrCompletion, uint32(n)) //nolint:gosec
+				stats.runEnded()
+			}()
 			nodes[n].FirstRun = false
 		case <-time.After(time.Millisecond * 100):
 			fmt.Println("All clients busy, waiting for one to complete before next run. Server may be responding slowly")
+			stats.busyTimeout()
+			stats.waitUntil(&waitStart, time.Now()) // book the wait so far in the current period
 			timeout = true
 		}
 	}
