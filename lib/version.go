@@ -30,7 +30,7 @@ package chef_load
 // release-please updates VERSION (and pkg_version in habitat/plan.sh) when it
 // prepares a release, using the x-release-please-version marker.
 var (
-	VERSION string = "4.0.0" // x-release-please-version
+	VERSION string = "4.1.0" // x-release-please-version
 	//BUILD_TIME string = "DATE"
 	//SHA        string = "4f1un3"
 )
