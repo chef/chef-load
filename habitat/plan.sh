@@ -5,7 +5,7 @@ export HAB_REFRESH_CHANNEL="base-2025"
 
 pkg_name=chef-load
 pkg_origin=chef
-pkg_version="4.0.0" # x-release-please-version
+pkg_version="4.1.0" # x-release-please-version
 pkg_license=('Apache-2.0')
 pkg_description="A tool that simulates Chef Client API load on a Chef Server and/or a Chef Automate server"
 pkg_upstream_url="https://github.com/chef/chef-load"
