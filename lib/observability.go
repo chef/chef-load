@@ -157,8 +157,12 @@ type requestRecord struct {
 	RequestBytes  int64
 	ResponseBytes int64 // -1 when the server did not announce a length
 	Err           error
-	BodyExcerpt   string // only logged for non-2xx responses
-	Headers       http.Header
+	// NoResponse is true when no HTTP response was received (transport
+	// error). Only then is error_class set: for a non-2xx response the
+	// status_code already says what happened.
+	NoResponse  bool
+	BodyExcerpt string // only logged for non-2xx responses
+	Headers     http.Header
 }
 
 // fields renders the record. The existing keys (node_name, method, url,
@@ -180,7 +184,9 @@ func (r requestRecord) fields() log.Fields {
 	}
 	if r.Err != nil {
 		f["error"] = r.Err.Error()
-		f["error_class"] = classifyError(r.Err)
+		if r.NoResponse {
+			f["error_class"] = classifyError(r.Err)
+		}
 	}
 	if (r.StatusCode < 200 || r.StatusCode > 299) && r.BodyExcerpt != "" {
 		f["response_body_excerpt"] = excerpt([]byte(r.BodyExcerpt))
@@ -221,7 +227,8 @@ func redactHeaders(h http.Header) map[string][]string {
 // runCounter counts the requests of one simulated chef-client run.
 type runCounter struct {
 	requests    atomic.Int64
-	non2xx      atomic.Int64
+	apiNon2xx   atomic.Int64 // Chef Server requests
+	dcNon2xx    atomic.Int64 // data collector requests
 	expected404 atomic.Int64 // GET of a node that is about to be created
 }
 
@@ -241,8 +248,10 @@ func endRunCounter(nodeName string) { runCounters.Delete(nodeName) }
 // progress. Data collector actions are named "<node>::<task>" in the log
 // ("nodeName::update") and count towards that node's run.
 func recordRunRequest(nodeName, phase, method, url string, status int) {
+	isDataCollector := false
 	if i := strings.Index(nodeName, "::"); i >= 0 {
 		nodeName = nodeName[:i]
+		isDataCollector = true
 	}
 	v, ok := runCounters.Load(nodeName)
 	if !ok {
@@ -253,7 +262,11 @@ func recordRunRequest(nodeName, phase, method, url string, status int) {
 	if status >= 200 && status <= 299 {
 		return
 	}
-	c.non2xx.Add(1)
+	if isDataCollector {
+		c.dcNon2xx.Add(1)
+		return
+	}
+	c.apiNon2xx.Add(1)
 	if phase == phaseEnroll && method == http.MethodGet && status == http.StatusNotFound &&
 		strings.HasSuffix(url, "nodes/"+nodeName) {
 		c.expected404.Add(1)
@@ -267,7 +280,7 @@ func (c *runCounter) outcome(aborted bool) string {
 	switch {
 	case aborted:
 		return outcomeAborted
-	case c.non2xx.Load()-c.expected404.Load() > 0:
+	case c.apiNon2xx.Load()-c.expected404.Load() > 0: // data collector failures do not count
 		return outcomeFailure
 	}
 	return outcomeSuccess
@@ -276,12 +289,14 @@ func (c *runCounter) outcome(aborted bool) string {
 // runEndedFields renders the Run ended line.
 func runEndedFields(nodeName, runUUID string, firstRun bool, duration time.Duration, c *runCounter, aborted bool) log.Fields {
 	f := log.Fields{
-		"node_name":        nodeName,
-		"first_run":        firstRun,
-		"duration_seconds": duration.Seconds(),
-		"requests":         c.requests.Load(),
-		"non_2xx":          c.non2xx.Load(),
-		"outcome":          c.outcome(aborted),
+		"node_name":              nodeName,
+		"first_run":              firstRun,
+		"duration_seconds":       duration.Seconds(),
+		"requests":               c.requests.Load(),
+		"non_2xx":                c.apiNon2xx.Load() + c.dcNon2xx.Load(),
+		"api_non_2xx":            c.apiNon2xx.Load(),
+		"data_collector_non_2xx": c.dcNon2xx.Load(),
+		"outcome":                c.outcome(aborted),
 	}
 	if runUUID != "" {
 		f["run_uuid"] = runUUID

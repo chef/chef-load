@@ -92,10 +92,25 @@ func TestRequestRecordFields(t *testing.T) {
 		}
 	}
 
-	r.StatusCode, r.Err, r.BodyExcerpt = 500, errors.New("GET x: 500"), strings.Repeat("é", 500)
+	r.StatusCode, r.Err, r.BodyExcerpt = 404, errors.New("GET x: 404"), strings.Repeat("é", 500)
 	f = r.fields()
-	if f["error"] != "GET x: 500" || f["error_class"] != "other" {
-		t.Errorf("error fields: %v %v", f["error"], f["error_class"])
+	if f["error"] != "GET x: 404" || f["status_code"] != 404 {
+		t.Errorf("error fields: %v %v", f["error"], f["status_code"])
+	}
+	if _, ok := f["error_class"]; ok {
+		t.Errorf("HTTP response must not set error_class: %v", f["error_class"])
+	}
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{&net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}, "refused"},
+		{context.DeadlineExceeded, "timeout"},
+	} {
+		tr := requestRecord{StatusCode: 999, Err: c.err, NoResponse: true}
+		if got := tr.fields()["error_class"]; got != c.want {
+			t.Errorf("transport error class %v, want %s", got, c.want)
+		}
 	}
 	if n := len([]rune(f["response_body_excerpt"].(string))); n != maxBodyExcerpt {
 		t.Errorf("excerpt length %d", n)
@@ -184,8 +199,8 @@ func TestRunCounterAndRunEnded(t *testing.T) {
 	recordRunRequest("node-a", phaseEnroll, "POST", "https://s/nodes", 201)
 	recordRunRequest("node-a::update", phaseRun, "POST", "https://dc", 200)
 	recordRunRequest("other", phaseRun, "GET", "x", 500) // other node's run: not counted
-	if c.requests.Load() != 3 || c.non2xx.Load() != 1 || c.outcome(false) != "success" {
-		t.Fatalf("counts %d %d %s", c.requests.Load(), c.non2xx.Load(), c.outcome(false))
+	if c.requests.Load() != 3 || c.apiNon2xx.Load() != 1 || c.outcome(false) != "success" {
+		t.Fatalf("counts %d %d %s", c.requests.Load(), c.apiNon2xx.Load(), c.outcome(false))
 	}
 	recordRunRequest("node-a", phaseRun, "PUT", "https://s/nodes/node-a", 500)
 	if c.outcome(false) != "failure" {
@@ -195,13 +210,35 @@ func TestRunCounterAndRunEnded(t *testing.T) {
 		t.Error("expected aborted")
 	}
 	f := runEndedFields("node-a", "uuid-1", true, 1500*time.Millisecond, c, false)
-	for _, k := range []string{"node_name", "run_uuid", "first_run", "duration_seconds", "requests", "non_2xx", "outcome", "host", "version"} {
+	for _, k := range []string{"node_name", "run_uuid", "first_run", "duration_seconds", "requests", "non_2xx", "api_non_2xx", "data_collector_non_2xx", "outcome", "host", "version"} {
 		if _, ok := f[k]; !ok {
 			t.Errorf("missing %s", k)
 		}
 	}
 	if f["duration_seconds"].(float64) != 1.5 || f["requests"].(int64) != 4 {
 		t.Errorf("fields %v", f)
+	}
+}
+
+func TestRunOutcomeSeparatesAPIAndDataCollector(t *testing.T) {
+	const n = "node-dc"
+	c := startRunCounter(n)
+	defer endRunCounter(n)
+	recordRunRequest(n, phaseEnroll, "GET", "https://s/nodes/"+n, 404) // expected
+	if c.outcome(false) != outcomeSuccess {
+		t.Error("expected enroll 404 must be success")
+	}
+	recordRunRequest(n+"::update", phaseRun, "POST", "https://dc", 500)
+	if c.outcome(false) != outcomeSuccess {
+		t.Error("data collector 500 must not fail the run")
+	}
+	f := runEndedFields(n, "u", false, time.Second, c, false)
+	if f["data_collector_non_2xx"].(int64) != 1 || f["api_non_2xx"].(int64) != 1 || f["non_2xx"].(int64) != 2 || f["outcome"] != outcomeSuccess {
+		t.Errorf("fields %v", f)
+	}
+	recordRunRequest(n, phaseRun, "PUT", "https://s/nodes/"+n, 500)
+	if c.outcome(false) != outcomeFailure {
+		t.Error("API 500 must fail the run")
 	}
 }
 

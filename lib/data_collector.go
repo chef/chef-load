@@ -127,6 +127,7 @@ func (dcc *DataCollectorClient) Update(nodeName string, body interface{}) (*http
 		RequestBytes:  max(req.ContentLength, 0),
 		ResponseBytes: -1,
 		Err:           err,
+		NoResponse:    res == nil,
 		// The token is redacted when the line is written.
 		Headers: req.Header,
 	}

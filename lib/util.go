@@ -87,6 +87,7 @@ func apiRequestPhase(phase string, nodeClient chef.Client, nodeName, chefVersion
 		RequestBytes:  max(req.ContentLength, 0),
 		ResponseBytes: -1,
 		Err:           err,
+		NoResponse:    res == nil,
 	}
 	if res != nil {
 		rec.ResponseBytes = res.ContentLength
