@@ -243,11 +243,7 @@ func GenerateChefActions(config *Config, requests chan *request) error {
 		"random_data": config.RandomData,
 	}).Info("Generating chef actions")
 
-	dataCollectorClient, err := NewDataCollectorClient(&DataCollectorConfig{
-		Token:   config.DataCollectorToken,
-		URL:     config.DataCollectorURL,
-		SkipSSL: true,
-	}, requests)
+	dataCollectorClient, err := NewDataCollectorClient(dataCollectorConfig(config), requests)
 	if err != nil {
 		return fmt.Errorf("error creating DataCollectorClient: %+v", err)
 	}

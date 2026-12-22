@@ -30,7 +30,6 @@ import (
 
 	"github.com/go-chef/chef"
 	"github.com/google/uuid"
-	log "github.com/sirupsen/logrus"
 )
 
 // DataCollectorConfig holds our configuration for the Data Collector
@@ -60,8 +59,13 @@ type expandedRunListItem struct {
 func NewDataCollectorClient(cfg *DataCollectorConfig, reqChan chan *request) (*DataCollectorClient, error) {
 	URL, _ := url.Parse(cfg.URL)
 
+	// The default transport keeps 2 idle connections per host and never
+	// closes idle ones: raise the first and bound the second.
 	tr := &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: cfg.SkipSSL},
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: cfg.SkipSSL},
+		MaxIdleConns:        1024,
+		MaxIdleConnsPerHost: 1024,
+		IdleConnTimeout:     90 * time.Second,
 	}
 
 	c := &DataCollectorClient{
@@ -113,14 +117,26 @@ func (dcc *DataCollectorClient) Update(nodeName string, body interface{}) (*http
 		statusCode = res.StatusCode
 	}
 	dcc.Requests <- &request{Method: req.Method, Url: req.URL.String(), StatusCode: statusCode}
-	logger.WithFields(log.Fields{
-		"name":                 nodeName,
-		"method":               req.Method,
-		"url":                  req.URL.String(),
-		"status_code":          statusCode,
-		"headers":              req.Header,
-		"request_time_seconds": float64(requestTime.Nanoseconds()/1e6) / 1000,
-	}).Info("API Request")
+	rec := requestRecord{
+		NodeName:      nodeName,
+		Method:        req.Method,
+		URL:           req.URL.String(),
+		StatusCode:    statusCode,
+		Duration:      requestTime,
+		Phase:         phaseRun,
+		RequestBytes:  max(req.ContentLength, 0),
+		ResponseBytes: -1,
+		Err:           err,
+		// The token is redacted when the line is written.
+		Headers: req.Header,
+	}
+	if res != nil {
+		rec.ResponseBytes = res.ContentLength
+		if statusCode < 200 || statusCode > 299 {
+			rec.BodyExcerpt = readExcerpt(res.Body)
+		}
+	}
+	logAPIRequest(rec)
 
 	//logger.Infof(req.)
 

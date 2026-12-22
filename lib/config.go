@@ -89,6 +89,7 @@ type Config struct {
 	Matrix                       *Matrix    `mapstructure:"matrix"`
 	SkipClientCreation           bool       `mapstructure:"skip_client_creation"`
 	NodeReplacementRate          float64    `mapstructure:"node_replacement_rate"`
+	RequestTimeoutSeconds        int        `mapstructure:"request_timeout_seconds"`
 
 	// Pre-created nodes. NodesFile is the manifest written by `chef-load
 	// precreate` and read by `chef-load start`. UsePrecreatedNodes makes start
@@ -146,6 +147,7 @@ func Default() Config {
 		DownloadCookbooksScaleFactor: 1.0,
 		ChefVersion:                  "13.2.20",
 		NodeSaveFrequency:            1.0,
+		RequestTimeoutSeconds:        defaultRequestTimeoutSeconds,
 		ChefServerCreatesClientKey:   false,
 		EnableReporting:              false,
 		RandomData:                   false,
@@ -339,6 +341,12 @@ func PrintSampleConfig() {
 # 0.0 is never, 1.0 is always, and a number in between represents the percent of runs
 # which will save the node.
 # node_save_frequency = 1.0
+
+# Overall timeout, in seconds, of every request to the Chef Server and the
+# data collector (connect, TLS, sending and receiving the whole response). A
+# request that takes longer is logged with status_code 999, error_class
+# "timeout". 0 disables the timeout.
+# request_timeout_seconds = 60
 
 # When true, clients are not created for new nodes. If this is true, node_replacement_rate
 # is ignored.

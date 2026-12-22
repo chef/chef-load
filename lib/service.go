@@ -57,7 +57,7 @@ const DateTimeFormat = "2006-01-02T15:04:05Z"
 
 // setupRequestLogger directs the API request log to config.LogFile.
 func setupRequestLogger(config *Config) {
-	logger.Formatter = UTCFormatter{&log.JSONFormatter{}}
+	logger.Formatter = UTCFormatter{&log.JSONFormatter{TimestampFormat: time.RFC3339Nano}}
 	logger.SetNoLock()
 
 	if err := os.MkdirAll(path.Dir(config.LogFile), 0755); err != nil { //nolint:gosec
@@ -69,6 +69,21 @@ func setupRequestLogger(config *Config) {
 	} else {
 		log.WithField("error", err).Fatal("Failed to log to file")
 	}
+}
+
+// allClientsBusyMsg is the text chef-support counts (one line per occurrence)
+// in the stdout log of chef-load.
+const allClientsBusyMsg = "All clients busy, waiting for one to complete before next run. Server may be responding slowly"
+
+// logAllClientsBusy reports a 100 ms wait without a free node slot. It goes to
+// log_file through the logger (timestamped JSON) and, unchanged in meaning, to
+// stdout with a timestamp: chef-support counts the lines of the stdout log
+// that contain the text, so removing it from there would read as no
+// backlog.
+func logAllClientsBusy() {
+	now := time.Now().UTC()
+	logger.WithField("host", identityFields()["host"]).Warn(allClientsBusyMsg)
+	fmt.Printf("%s %s\n", now.Format(time.RFC3339Nano), allClientsBusyMsg)
 }
 
 // Start runs the continuous load until it is interrupted. When
@@ -134,7 +149,8 @@ func Start(config *Config) error {
 	// was delivered and, if not, whether runs waited for a free node slot
 	// or the scheduler woke up late.
 	stats := newLoadStats(startTime)
-	go logLoadStats(stats, loadStatsInterval, config.NumNodes, float64(config.NumNodes)/float64(config.Interval), nil)
+	targetPerMin := float64(config.NumNodes) / float64(config.Interval)
+	go logLoadStats(stats, loadStatsInterval, config.NumNodes, targetPerMin, nil)
 	// This goroutine aggregates API requests and handles and handles interrupt
 	// to display a final report.
 	go func() {
@@ -147,6 +163,8 @@ func Start(config *Config) error {
 				requestAggregator.addRequest(request{Method: req.Method, Url: req.Url, StatusCode: req.StatusCode})
 			case sig := <-sigs:
 				log.WithFields(log.Fields{"syscall": sig}).Info("Signal received")
+				// The period since the last statistics line would be lost.
+				flushLoadStats(stats, time.Now(), config.NumNodes, targetPerMin)
 				printAPIRequestProfile(startTime, requestAggregator)
 				log.Info("Stopping chef-load")
 				os.Exit(0)
@@ -266,7 +284,7 @@ func Start(config *Config) error {
 			}()
 			nodes[n].FirstRun = false
 		case <-time.After(time.Millisecond * 100):
-			fmt.Println("All clients busy, waiting for one to complete before next run. Server may be responding slowly")
+			logAllClientsBusy()
 			stats.busyTimeout()
 			stats.waitUntil(&waitStart, time.Now()) // book the wait so far in the current period
 			timeout = true

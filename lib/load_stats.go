@@ -172,6 +172,24 @@ func (p loadStatsPeriod) fields(numNodes int, targetPerMin float64) log.Fields {
 	}
 }
 
+// loadStatsFields is the statistics line of the period ending at now: the
+// period's counters plus the host and chef-load version.
+func loadStatsFields(s *loadStats, now time.Time, numNodes int, targetPerMin float64) log.Fields {
+	f := s.snapshot(now).fields(numNodes, targetPerMin)
+	for k, v := range identityFields() {
+		f[k] = v
+	}
+	return f
+}
+
+// flushLoadStats writes the statistics line for the partial period that ends
+// now (chef-load is stopping). The line carries final=true.
+func flushLoadStats(s *loadStats, now time.Time, numNodes int, targetPerMin float64) {
+	f := loadStatsFields(s, now, numNodes, targetPerMin)
+	f["final"] = true
+	logger.WithFields(f).Info(LoadStatsMsg)
+}
+
 // logLoadStats writes one statistics line every interval until done is
 // closed (chef-load passes nil: it ends with the process).
 func logLoadStats(s *loadStats, interval time.Duration, numNodes int, targetPerMin float64, done <-chan struct{}) {
@@ -180,7 +198,7 @@ func logLoadStats(s *loadStats, interval time.Duration, numNodes int, targetPerM
 	for {
 		select {
 		case now := <-t.C:
-			logger.WithFields(s.snapshot(now).fields(numNodes, targetPerMin)).Info(LoadStatsMsg)
+			logger.WithFields(loadStatsFields(s, now, numNodes, targetPerMin)).Info(LoadStatsMsg)
 		case <-done:
 			return
 		}

@@ -78,6 +78,14 @@ Every 15 seconds chef-load also writes a scheduler statistics line (`"msg":"Load
 | `slot_wait_seconds` | time the scheduler waited for a free node slot: every node's previous run was still in progress (slow server or network) |
 | `sleeps` / `sleep_requested_seconds` / `sleep_overshoot_seconds` / `sleep_overshoot_max_ms` | pacing sleeps, the time asked for and how much they overran: a large overrun means the load host is starved of CPU |
 | `period_seconds`, `num_nodes`, `target_per_min`, `stats_version` | period length, configuration, format version (1) |
+| `host`, `version` | host name and chef-load version (also on `Run ended` lines, not on request lines) |
+| `final` | `true` only on the line flushed for the partial period when chef-load receives SIGTERM/SIGINT |
+
+Each `"API Request"` line has `node_name`, `method`, `url`, `status_code` (999 = no response), `request_time_seconds` (full precision), `phase` (`enroll` for the requests that create a new node's client and node objects, otherwise `run`), `request_bytes`, `response_bytes` (-1 = unknown) and, for failures, `error` and `error_class` (`timeout`, `refused`, `tls`, `reset`, `dns`, `other`). Non-2xx responses add `response_body_excerpt` (at most 200 characters). Timestamps are RFC 3339 with nanoseconds. Data collector request lines have the same fields; the `x-data-collector-token` header value is logged as `REDACTED`.
+
+When a simulated chef-client run returns, a `"msg":"Run ended"` line reports `node_name`, `run_uuid`, `first_run`, `duration_seconds`, `requests`, `non_2xx` and `outcome` (`success`, `failure` or `aborted`; the expected 404 for a node that does not exist yet is not a failure).
+
+Every request to the Chef Server and the data collector has an overall timeout of `request_timeout_seconds` (default 60, `0` disables it); a request that exceeds it is logged with `status_code` 999 and `error_class` `timeout`. The "All clients busy" message is written to stdout with a timestamp and as a `warn` line to `log_file`.
 
 Lines with other `msg` values than `"API Request"` should be skipped by readers that count requests.
 

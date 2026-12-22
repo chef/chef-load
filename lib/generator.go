@@ -112,7 +112,7 @@ func GenerateCCRs(config *Config, requests chan *request) (err error) {
 	}
 
 	if config.RunChefClient {
-		chefClient, err = getAPIClient(config.ClientName, config.ClientKey, config.ChefServerURL)
+		chefClient, err = getAPIClient(config.ClientName, config.ClientKey, config.ChefServerURL, config.RequestTimeoutSeconds)
 		if err != nil {
 			return err
 		}
@@ -426,11 +426,7 @@ func randomChefClientRun(config *Config, chefClient chef.Client, nodeName string
 		}
 	}
 
-	dataCollectorClient, err := NewDataCollectorClient(&DataCollectorConfig{
-		Token:   config.DataCollectorToken,
-		URL:     config.DataCollectorURL,
-		SkipSSL: true,
-	}, requests)
+	dataCollectorClient, err := NewDataCollectorClient(dataCollectorConfig(config), requests)
 	if err != nil {
 		return 999, fmt.Errorf("error creating DataCollectorClient: %+v", err)
 	}

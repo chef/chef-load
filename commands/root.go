@@ -76,6 +76,7 @@ func init() {
 	rootCmd.PersistentFlags().Float64("policyfile_percentage", 0.5, "Fraction (0.0-1.0) of nodes using policyfile when load_mode is 'mixed'")
 	rootCmd.PersistentFlags().Bool("enable_compliance_phase", false, "Simulate the chef-client built-in compliance phase (sends inspec_report after each CCR)")
 	rootCmd.PersistentFlags().Float64("compliance_phase_percentage", 1.0, "Fraction (0.0-1.0) of nodes that run the compliance phase when enable_compliance_phase is true")
+	rootCmd.PersistentFlags().Int("request_timeout_seconds", 60, "Overall timeout in seconds of every Chef Server and data collector request (0 = no timeout)")
 	rootCmd.PersistentFlags().String("nodes_file", "", "Nodes file written by 'chef-load precreate' (default <node_name_prefix>-nodes.jsonl next to the config file)")
 	rootCmd.PersistentFlags().Bool("use_precreated_nodes", false, "With 'start': run from the default nodes file created by 'chef-load precreate'")
 	if err := viper.BindPFlags(rootCmd.PersistentFlags()); err != nil {

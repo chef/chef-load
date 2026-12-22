@@ -182,11 +182,7 @@ func loadSampleReport(config *Config, platform string, format string) map[string
 func generateReports(config *Config, nodes []NodeDetails, requests chan *request) {
 	endTime := time.Now().UTC()
 
-	dataCollectorClient, _ := NewDataCollectorClient(&DataCollectorConfig{
-		Token:   config.DataCollectorToken,
-		URL:     config.DataCollectorURL,
-		SkipSSL: true,
-	}, requests)
+	dataCollectorClient, _ := NewDataCollectorClient(dataCollectorConfig(config), requests)
 
 	var nodesCount = config.Matrix.Simulation.Nodes
 	if nodesCount < len(nodes) {

@@ -96,7 +96,7 @@ func Precreate(ctx context.Context, config *Config) (*PrecreateResult, error) {
 	}
 	setupRequestLogger(config)
 
-	client, err := getAPIClient(config.ClientName, config.ClientKey, config.ChefServerURL)
+	client, err := getAPIClient(config.ClientName, config.ClientKey, config.ChefServerURL, config.RequestTimeoutSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -388,7 +388,7 @@ func (p *precreator) call(ctx context.Context, nodeName, method, url string, bod
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		res, err := apiRequest(p.client, nodeName, p.config.ChefVersion, method, url, body, v, nil, p.requests) //nolint:bodyclose
+		res, err := apiRequestPhase(phaseEnroll, p.client, nodeName, p.config.ChefVersion, method, url, body, v, nil, p.requests) //nolint:bodyclose
 		status := 0
 		if res != nil {
 			status = res.StatusCode

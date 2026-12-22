@@ -135,18 +135,24 @@ func ChefClientRun(config *Config, n runner, requests chan *request, done chan i
 	} else {
 		expandedRunListID = chefEnvironment
 	}
-	// Notify orchestrator when done.  THere's probably a cleaner way to
-	// do this.
+	// Notify orchestrator when done, after writing the Run ended line.
+	var (
+		runStart = time.Now()
+		counter  = startRunCounter(nodeName)
+		aborted  bool
+	)
 	closer := func() {
-		// log.info(fmt.Printf("[node: %s] simulated converge time: %s", nodeName, time.Since(startTime)))
+		endRunCounter(nodeName)
+		logger.WithFields(runEndedFields(nodeName, runUUID.String(), firstRun, time.Since(runStart), counter, aborted)).Info(RunEndedMsg)
 		done <- int(nodeNumber)
 	}
 	defer closer()
 
 	if config.RunChefClient {
 		var err error
-		nodeClient, err = getAPIClient(config.ClientName, config.ClientKey, config.ChefServerURL)
+		nodeClient, err = getAPIClient(config.ClientName, config.ClientKey, config.ChefServerURL, config.RequestTimeoutSeconds)
 		if err != nil {
+			aborted = true
 			log.WithFields(log.Fields{"node_name": nodeName, "error": err}).Error("Skipping chef-client run")
 			return
 		}
@@ -164,6 +170,12 @@ func ChefClientRun(config *Config, n runner, requests chan *request, done chan i
 
 	if config.RunChefClient {
 
+		// A new node's requests to create its client and node objects are
+		// tagged phase=enroll; everything else is phase=run.
+		enrollPhase := phaseRun
+		if firstRun && !skipClientCreation {
+			enrollPhase = phaseEnroll
+		}
 		if firstRun && !skipClientCreation {
 			clientBody := map[string]interface{}{
 				"admin":     false,
@@ -173,10 +185,10 @@ func ChefClientRun(config *Config, n runner, requests chan *request, done chan i
 			if config.ChefServerCreatesClientKey {
 				clientBody["create_key"] = config.ChefServerCreatesClientKey
 			}
-			_, _ = apiRequest(nodeClient, nodeName, config.ChefVersion, "POST", "clients", clientBody, nil, nil, requests) //nolint:bodyclose
+			_, _ = apiRequestPhase(phaseEnroll, nodeClient, nodeName, config.ChefVersion, "POST", "clients", clientBody, nil, nil, requests) //nolint:bodyclose
 		}
 
-		res, err := apiRequest(nodeClient, nodeName, config.ChefVersion, "GET", "nodes/"+nodeName, nil, &node, nil, requests) //nolint:bodyclose
+		res, err := apiRequestPhase(enrollPhase, nodeClient, nodeName, config.ChefVersion, "GET", "nodes/"+nodeName, nil, &node, nil, requests) //nolint:bodyclose
 		if err != nil {
 			if res != nil && res.StatusCode != 404 {
 				node = chef.Node{Name: nodeName}
@@ -189,7 +201,7 @@ func ChefClientRun(config *Config, n runner, requests chan *request, done chan i
 			} else {
 				node = chef.Node{Name: nodeName, Environment: chefEnvironment}
 			}
-			_, err = apiRequest(nodeClient, nodeName, config.ChefVersion, "POST", "nodes", node, nil, nil, requests) //nolint:bodyclose
+			_, err = apiRequestPhase(phaseEnroll, nodeClient, nodeName, config.ChefVersion, "POST", "nodes", node, nil, nil, requests) //nolint:bodyclose
 			if err != nil {
 				node = chef.Node{Name: nodeName}
 			}

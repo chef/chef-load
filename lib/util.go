@@ -35,6 +35,13 @@ import (
 
 func apiRequest(nodeClient chef.Client, nodeName, chefVersion, method, url string,
 	body, v interface{}, headers map[string]string, requests chan *request) (*http.Response, error) {
+	return apiRequestPhase(phaseRun, nodeClient, nodeName, chefVersion, method, url, body, v, headers, requests)
+}
+
+// apiRequestPhase is apiRequest with an explicit phase (phaseEnroll or
+// phaseRun), logged in the "phase" field.
+func apiRequestPhase(phase string, nodeClient chef.Client, nodeName, chefVersion, method, url string,
+	body, v interface{}, headers map[string]string, requests chan *request) (*http.Response, error) {
 
 	var bodyJSON io.Reader = nil
 	if body != nil {
@@ -70,13 +77,25 @@ func apiRequest(nodeClient chef.Client, nodeName, chefVersion, method, url strin
 		StatusCode: statusCode,
 	}
 
-	logger.WithFields(log.Fields{
-		"node_name":            nodeName,
-		"method":               req.Method,
-		"url":                  req.URL.String(),
-		"status_code":          statusCode,
-		"request_time_seconds": float64(requestTime.Nanoseconds()/1e6) / 1000,
-	}).Info("API Request")
+	rec := requestRecord{
+		NodeName:      nodeName,
+		Method:        req.Method,
+		URL:           req.URL.String(),
+		StatusCode:    statusCode,
+		Duration:      requestTime,
+		Phase:         phase,
+		RequestBytes:  max(req.ContentLength, 0),
+		ResponseBytes: -1,
+		Err:           err,
+	}
+	if res != nil {
+		rec.ResponseBytes = res.ContentLength
+	}
+	if err != nil && (statusCode < 200 || statusCode > 299) {
+		// go-chef already read the error body of a non-2xx response.
+		rec.BodyExcerpt = errorBodyExcerpt(err)
+	}
+	logAPIRequest(rec)
 
 	if err != nil {
 		return res, err
@@ -107,6 +126,7 @@ func loadOhai(config *Config, nodeName string) map[string]interface{} {
 
 type apiClientKey struct {
 	name, keyPath, serverURL string
+	timeoutSeconds           int
 }
 
 var (
@@ -117,8 +137,11 @@ var (
 // getAPIClient returns a Chef API client for the given credentials. Clients are
 // cached so that every simulated chef-client run shares one HTTP transport (and
 // its pool of keep-alive connections) and the private key is only read once.
-func getAPIClient(clientName, privateKeyPath, chefServerURL string) (chef.Client, error) {
-	key := apiClientKey{clientName, privateKeyPath, chefServerURL}
+//
+// timeoutSeconds is the overall timeout of every request (0 = none).
+func getAPIClient(clientName, privateKeyPath, chefServerURL string, timeoutSeconds int) (chef.Client, error) {
+	timeoutSeconds = max(timeoutSeconds, 0)
+	key := apiClientKey{clientName, privateKeyPath, chefServerURL, timeoutSeconds}
 
 	apiClientsMu.Lock()
 	defer apiClientsMu.Unlock()
@@ -138,6 +161,7 @@ func getAPIClient(clientName, privateKeyPath, chefServerURL string) (chef.Client
 		Key:     privateKey,
 		BaseURL: chefServerURL,
 		SkipSSL: true,
+		Timeout: timeoutSeconds,
 	})
 	if err != nil {
 		return chef.Client{}, fmt.Errorf("could not create API client: %w", err)
