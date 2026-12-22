@@ -195,14 +195,14 @@ func TestDataCollectorConfigTimeout(t *testing.T) {
 func TestRunCounterAndRunEnded(t *testing.T) {
 	c := startRunCounter("node-a")
 	defer endRunCounter("node-a")
-	recordRunRequest("node-a", phaseEnroll, "GET", "https://s/nodes/node-a", 404) // expected
-	recordRunRequest("node-a", phaseEnroll, "POST", "https://s/nodes", 201)
-	recordRunRequest("node-a::update", phaseRun, "POST", "https://dc", 200)
-	recordRunRequest("other", phaseRun, "GET", "x", 500) // other node's run: not counted
+	recordRunRequest("node-a", phaseEnroll, "GET", "https://s/nodes/node-a", 404, false) // expected
+	recordRunRequest("node-a", phaseEnroll, "POST", "https://s/nodes", 201, false)
+	recordRunRequest("node-a::update", phaseRun, "POST", "https://dc", 200, false)
+	recordRunRequest("other", phaseRun, "GET", "x", 500, false) // other node's run: not counted
 	if c.requests.Load() != 3 || c.apiNon2xx.Load() != 1 || c.outcome(false) != "success" {
 		t.Fatalf("counts %d %d %s", c.requests.Load(), c.apiNon2xx.Load(), c.outcome(false))
 	}
-	recordRunRequest("node-a", phaseRun, "PUT", "https://s/nodes/node-a", 500)
+	recordRunRequest("node-a", phaseRun, "PUT", "https://s/nodes/node-a", 500, false)
 	if c.outcome(false) != "failure" {
 		t.Error("expected failure")
 	}
@@ -224,11 +224,11 @@ func TestRunOutcomeSeparatesAPIAndDataCollector(t *testing.T) {
 	const n = "node-dc"
 	c := startRunCounter(n)
 	defer endRunCounter(n)
-	recordRunRequest(n, phaseEnroll, "GET", "https://s/nodes/"+n, 404) // expected
+	recordRunRequest(n, phaseEnroll, "GET", "https://s/nodes/"+n, 404, false) // expected
 	if c.outcome(false) != outcomeSuccess {
 		t.Error("expected enroll 404 must be success")
 	}
-	recordRunRequest(n+"::update", phaseRun, "POST", "https://dc", 500)
+	recordRunRequest(n+"::update", phaseRun, "POST", "https://dc", 500, false)
 	if c.outcome(false) != outcomeSuccess {
 		t.Error("data collector 500 must not fail the run")
 	}
@@ -236,7 +236,7 @@ func TestRunOutcomeSeparatesAPIAndDataCollector(t *testing.T) {
 	if f["data_collector_non_2xx"].(int64) != 1 || f["api_non_2xx"].(int64) != 1 || f["non_2xx"].(int64) != 2 || f["outcome"] != outcomeSuccess {
 		t.Errorf("fields %v", f)
 	}
-	recordRunRequest(n, phaseRun, "PUT", "https://s/nodes/"+n, 500)
+	recordRunRequest(n, phaseRun, "PUT", "https://s/nodes/"+n, 500, false)
 	if c.outcome(false) != outcomeFailure {
 		t.Error("API 500 must fail the run")
 	}
@@ -265,5 +265,30 @@ func TestLogTimestampHasSubsecondPrecision(t *testing.T) {
 	ts, _ := lines()[0]["time"].(string)
 	if _, err := time.Parse(time.RFC3339Nano, ts); err != nil || !strings.Contains(ts, ".") && !strings.HasSuffix(ts, "Z") {
 		t.Errorf("time %q", ts)
+	}
+}
+
+func TestRunOutcomePlainNodeNameDataCollector500(t *testing.T) {
+	const n = "node-plain"
+	const dc = "https://automate/organizations/org/data-collector"
+	for _, flag := range []bool{false, true} { // path rule alone, then field
+		c := startRunCounter(n)
+		recordRunRequest(n, phaseEnroll, "GET", "https://s/organizations/org/nodes/"+n, 404, false) // expected
+		recordRunRequest(n, phaseRun, "POST", "https://s/organizations/org/nodes", 201, false)
+		u := dc
+		if flag {
+			u = "https://automate/other"
+		}
+		recordRunRequest(n, phaseRun, "POST", u, 500, flag)
+		recordRunRequest(n, phaseRun, "POST", u, 500, flag)
+		f := runEndedFields(n, "u", false, time.Second, c, false)
+		if f["outcome"] != outcomeSuccess || f["data_collector_non_2xx"].(int64) != 2 || f["api_non_2xx"].(int64) != 1 {
+			t.Errorf("flag=%v fields %v", flag, f)
+		}
+		recordRunRequest(n, phaseRun, "PUT", "https://s/organizations/org/nodes/"+n, 500, false)
+		if c.outcome(false) != outcomeFailure {
+			t.Error("real API 500 must fail the run")
+		}
+		endRunCounter(n)
 	}
 }

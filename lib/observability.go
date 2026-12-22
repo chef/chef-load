@@ -25,6 +25,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"strings"
 	"sync"
@@ -163,6 +164,9 @@ type requestRecord struct {
 	NoResponse  bool
 	BodyExcerpt string // only logged for non-2xx responses
 	Headers     http.Header
+	// DataCollector marks a request to the data collector (not the Chef
+	// Server). It is not logged; it decides which run counter is used.
+	DataCollector bool
 }
 
 // fields renders the record. The existing keys (node_name, method, url,
@@ -200,7 +204,7 @@ func logAPIRequest(r requestRecord) {
 	if r.Phase == "" {
 		r.Phase = phaseRun
 	}
-	recordRunRequest(r.NodeName, r.Phase, r.Method, r.URL, r.StatusCode)
+	recordRunRequest(r.NodeName, r.Phase, r.Method, r.URL, r.StatusCode, r.DataCollector)
 	logger.WithFields(r.fields()).Info("API Request")
 }
 
@@ -246,9 +250,12 @@ func endRunCounter(nodeName string) { runCounters.Delete(nodeName) }
 
 // recordRunRequest adds a request to the run of nodeName, if one is in
 // progress. Data collector actions are named "<node>::<task>" in the log
-// ("nodeName::update") and count towards that node's run.
-func recordRunRequest(nodeName, phase, method, url string, status int) {
-	isDataCollector := false
+// ("nodeName::update") and count towards that node's run. A request is a data
+// collector request when the caller says so (dataCollector), when its node
+// name has the "::" suffix, or when its URL path ends in "/data-collector"
+// (the run-level calls use the plain node name).
+func recordRunRequest(nodeName, phase, method, url string, status int, dataCollector bool) {
+	isDataCollector := dataCollector || isDataCollectorURL(url)
 	if i := strings.Index(nodeName, "::"); i >= 0 {
 		nodeName = nodeName[:i]
 		isDataCollector = true
@@ -271,6 +278,15 @@ func recordRunRequest(nodeName, phase, method, url string, status int) {
 		strings.HasSuffix(url, "nodes/"+nodeName) {
 		c.expected404.Add(1)
 	}
+}
+
+// isDataCollectorURL reports whether the URL path ends in /data-collector.
+func isDataCollectorURL(rawURL string) bool {
+	u, err := neturl.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	return strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/data-collector")
 }
 
 // outcome of a run: aborted when it returned before sending any request,
