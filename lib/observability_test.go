@@ -251,7 +251,7 @@ func TestLoadStatsLineHasIdentityAndFinalFlush(t *testing.T) {
 		t.Fatalf("got %d lines", len(ls))
 	}
 	l := ls[0]
-	if l["msg"] != LoadStatsMsg || l["final"] != true || l["host"] == nil || l["version"] != VERSION {
+	if l["msg"] != LoadStatsMsg || l["final"] != true || l["host"] == nil || l["version"] != EffectiveVersion() {
 		t.Errorf("unexpected line %v", l)
 	}
 	if l["stats_version"].(float64) != 1 || l["period_seconds"].(float64) <= 0 {

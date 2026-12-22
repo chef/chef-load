@@ -342,7 +342,7 @@ func identityFields() log.Fields {
 	hostnameOnce.Do(func() {
 		hostnameVal, _ = os.Hostname()
 	})
-	return log.Fields{"host": hostnameVal, "version": VERSION}
+	return log.Fields{"host": hostnameVal, "version": EffectiveVersion()}
 }
 
 // --- http clients -----------------------------------------------------------

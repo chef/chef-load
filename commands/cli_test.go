@@ -155,7 +155,7 @@ func itoa(n int) string {
 func TestCLI_Version(t *testing.T) {
 	out, code := runCLI(t, "version")
 	assert.Equal(t, 0, code)
-	assert.Equal(t, "chef-load "+chef_load.VERSION, strings.TrimSpace(out))
+	assert.Equal(t, "chef-load "+chef_load.EffectiveVersion(), strings.TrimSpace(out))
 }
 
 func TestCLI_InitPrintsSampleConfig(t *testing.T) {
