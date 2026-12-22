@@ -169,31 +169,37 @@ type requestRecord struct {
 	DataCollector bool
 }
 
-// fields renders the record. The existing keys (node_name, method, url,
+// fields renders the record. The URL loses its query string and fragment
+// (presigned links are credentials), and so does any URL in the error text;
+// query_redacted is true when a query string was removed. The existing keys (node_name, method, url,
 // status_code, request_time_seconds) are unchanged: readers such as
 // chef-support parse them by name.
 func (r requestRecord) fields() log.Fields {
+	url, queryRedacted := redactURL(r.URL)
 	f := log.Fields{
 		"node_name":            r.NodeName,
 		"method":               r.Method,
-		"url":                  r.URL,
+		"url":                  url,
 		"status_code":          r.StatusCode,
 		"request_time_seconds": r.Duration.Seconds(),
 		"phase":                r.Phase,
 		"request_bytes":        r.RequestBytes,
 		"response_bytes":       r.ResponseBytes,
 	}
+	if queryRedacted {
+		f["query_redacted"] = true
+	}
 	if r.Headers != nil {
 		f["headers"] = redactHeaders(r.Headers)
 	}
 	if r.Err != nil {
-		f["error"] = r.Err.Error()
+		f["error"] = redactURLsInText(r.Err.Error())
 		if r.NoResponse {
 			f["error_class"] = classifyError(r.Err)
 		}
 	}
 	if (r.StatusCode < 200 || r.StatusCode > 299) && r.BodyExcerpt != "" {
-		f["response_body_excerpt"] = excerpt([]byte(r.BodyExcerpt))
+		f["response_body_excerpt"] = redactURLsInText(excerpt([]byte(r.BodyExcerpt)))
 	}
 	return f
 }

@@ -54,7 +54,8 @@ func apiRequestPhase(phase string, nodeClient chef.Client, nodeName, chefVersion
 
 	req, err := nodeClient.NewRequest(method, url, bodyJSON)
 	if err != nil {
-		log.WithFields(log.Fields{"error": err, "method": method, "url": url}).Error("Could not create API request")
+		logURL, _ := redactURL(url)
+		log.WithFields(log.Fields{"error": err, "method": method, "url": logURL}).Error("Could not create API request")
 		return nil, err
 	}
 	req.Header.Set("X-Ops-Server-Api-Version", "1")
@@ -71,16 +72,17 @@ func apiRequestPhase(phase string, nodeClient chef.Client, nodeName, chefVersion
 		statusCode = res.StatusCode
 	}
 
+	logURL, _ := redactURL(req.URL.String())
 	requests <- &request{
 		Method:     req.Method,
-		Url:        req.URL.String(),
+		Url:        logURL,
 		StatusCode: statusCode,
 	}
 
 	rec := requestRecord{
 		NodeName:      nodeName,
 		Method:        req.Method,
-		URL:           req.URL.String(),
+		URL:           req.URL.String(), // redacted when the line is written
 		StatusCode:    statusCode,
 		Duration:      requestTime,
 		Phase:         phase,

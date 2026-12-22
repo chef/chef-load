@@ -116,7 +116,8 @@ func (dcc *DataCollectorClient) Update(nodeName string, body interface{}) (*http
 		defer res.Body.Close()
 		statusCode = res.StatusCode
 	}
-	dcc.Requests <- &request{Method: req.Method, Url: req.URL.String(), StatusCode: statusCode}
+	logURL, _ := redactURL(req.URL.String())
+	dcc.Requests <- &request{Method: req.Method, Url: logURL, StatusCode: statusCode}
 	rec := requestRecord{
 		NodeName:      nodeName,
 		Method:        req.Method,
@@ -144,7 +145,7 @@ func (dcc *DataCollectorClient) Update(nodeName string, body interface{}) (*http
 
 	if res != nil {
 		if res.StatusCode < 200 || res.StatusCode > 299 {
-			return res, fmt.Errorf("POST %s: %s", dcc.URL.String(), res.Status)
+			return res, fmt.Errorf("POST %s: %s", logURL, res.Status)
 		}
 	}
 
