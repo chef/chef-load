@@ -36,6 +36,7 @@ env:
   # is released.
   HAB_BOOTSTRAP_CHANNEL: dev
   HAB_BLDR_CHANNEL: dev
+  HAB_INTERNAL_BLDR_CHANNEL: dev
 
 jobs:
   publish:
