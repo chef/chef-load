@@ -35,6 +35,7 @@ env:
   # habitat-sh/habitat does for its own aarch64-windows builds. Remove once hab 2.2
   # is released.
   HAB_BOOTSTRAP_CHANNEL: dev
+  HAB_BLDR_CHANNEL: dev
 
 jobs:
   publish:
