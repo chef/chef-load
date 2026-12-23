@@ -1,0 +1,153 @@
+---
+name: Habitat
+
+# Builds the Chef Habitat package on every target when a pull request touches the
+# plans, so a broken plan is found before the merge (Expeditor only builds after
+# the merge). Build only: nothing is published. The packages are published by
+# Expeditor's habitat/build pipeline (.expeditor/, .bldr.toml).
+#
+# Needs the repository secret HAB_AUTH_TOKEN: a Chef Habitat Builder personal
+# access token (read access is enough). The chef origin does not allow anonymous
+# downloads, and hab and its studio are chef/* packages.
+on:
+  pull_request:
+    paths:
+      - "habitat/**"
+      - ".bldr.toml"
+      - ".expeditor/**"
+      - ".release-please-manifest.json"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/habitat.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: habitat-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HAB_AUTH_TOKEN: ${{ secrets.HAB_AUTH_TOKEN }}
+  # The studio signs the build with the key of this origin (generated below).
+  HAB_ORIGIN: chef
+  HAB_LICENSE: accept-no-persist
+  HAB_NONINTERACTIVE: "true"
+  HAB_NOCOLORING: "true"
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    continue-on-error: ${{ matrix.experimental == true }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-linux
+            runner: ubuntu-latest
+          - target: aarch64-linux
+            runner: ubuntu-24.04-arm
+          - target: aarch64-darwin
+            runner: macos-latest
+          - target: x86_64-windows
+            runner: windows-latest
+          # Published by habitat-aarch64-windows.yml, not Expeditor. Allowed to fail
+          # until a run proves hab and habitat/plan.ps1 build on Windows ARM.
+          # Remove `experimental` after that.
+          - target: aarch64-windows
+            runner: windows-11-arm
+            experimental: true
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the Builder token
+        shell: bash
+        run: |
+          if [[ -z "${HAB_AUTH_TOKEN}" ]]; then
+            echo "::error::The repository secret HAB_AUTH_TOKEN is not set. Add a Chef Habitat Builder personal access token (read access is enough): the chef origin does not allow anonymous package downloads."
+            exit 1
+          fi
+
+      # Habitat needs root, and root needs the HAB_* variables: `sudo -E` is not an
+      # option (ubuntu-latest ships sudo-rs, which ignores it), so every sudo call
+      # passes the variables through env.
+      - name: Install Chef Habitat
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/habitat-sh/habitat/main/components/hab/install.sh -o install-hab.sh
+          sudo env HAB_AUTH_TOKEN="${HAB_AUTH_TOKEN}" HAB_LICENSE="${HAB_LICENSE}" HAB_NONINTERACTIVE="${HAB_NONINTERACTIVE}" HAB_NOCOLORING="${HAB_NOCOLORING}" bash install-hab.sh
+          rm -f install-hab.sh
+
+      - name: Install Chef Habitat
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Set-ExecutionPolicy Bypass -Scope Process -Force
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          # aarch64-windows: hab is not in the stable channel yet (hab 2.2), so install it
+          # from dev, as habitat-sh/habitat does for its own builds. Use stable once released.
+          $channel = '${{ matrix.target == 'aarch64-windows' && 'dev' || 'stable' }}'
+          & ([scriptblock]::Create((New-Object System.Net.WebClient).DownloadString('https://raw.githubusercontent.com/habitat-sh/habitat/main/components/hab/install.ps1'))) -Channel $channel
+          # The installer edits the machine PATH, which the later steps of this job
+          # do not see: put its directory on the PATH of the next steps.
+          $habDir = 'C:\ProgramData\Habitat'
+          if (-not (Test-Path (Join-Path $habDir 'hab.exe'))) { throw "hab.exe was not installed to $habDir" }
+          Add-Content -Path $env:GITHUB_PATH -Value $habDir
+
+      # A throwaway origin key signs the package built here. Nothing is uploaded.
+      # The plan path is `habitat` for every target, as on Builder: hab picks
+      # habitat/plan.sh or habitat/plan.ps1.
+      - name: Build the package
+        if: runner.os != 'Windows'
+        run: |
+          hab_root() {
+            sudo env HAB_AUTH_TOKEN="${HAB_AUTH_TOKEN}" HAB_ORIGIN="${HAB_ORIGIN}" HAB_LICENSE="${HAB_LICENSE}" HAB_NONINTERACTIVE="${HAB_NONINTERACTIVE}" HAB_NOCOLORING="${HAB_NOCOLORING}" hab "$@"
+          }
+          hab_root origin key generate chef
+          hab_root pkg build habitat
+
+      - name: Build the package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MATRIX_TARGET: ${{ matrix.target }}
+        run: |
+          # aarch64-windows: the hab 2.2 studio is not in the base channel yet (see the
+          # install step), so bootstrap it from dev. Remove once hab 2.2 is released.
+          if ($env:MATRIX_TARGET -eq 'aarch64-windows') { $env:HAB_BOOTSTRAP_CHANNEL = 'dev'; $env:HAB_BLDR_CHANNEL = 'dev'; $env:HAB_INTERNAL_BLDR_CHANNEL = 'dev' }
+          hab origin key generate chef
+          hab pkg build habitat
+
+      # The built package must install and report the version in
+      # .release-please-manifest.json.
+      - name: Install the package and run it
+        if: runner.os != 'Windows'
+        run: |
+          hab_root() {
+            sudo env HAB_AUTH_TOKEN="${HAB_AUTH_TOKEN}" HAB_ORIGIN="${HAB_ORIGIN}" HAB_LICENSE="${HAB_LICENSE}" HAB_NONINTERACTIVE="${HAB_NONINTERACTIVE}" HAB_NOCOLORING="${HAB_NOCOLORING}" hab "$@"
+          }
+          hab_root pkg install results/chef-chef-load-*.hart
+          want="$(python3 -c 'import json; print(json.load(open(".release-please-manifest.json"))["."])')"
+          got="$(hab_root pkg exec chef/chef-load chef-load version)"
+          echo "chef-load version: ${got} (expected ${want})"
+          [[ "${got}" == *"${want}"* ]]
+
+      - name: Install the package and run it
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          hab pkg install (Get-ChildItem results/chef-chef-load-*.hart).FullName
+          $want = (Get-Content -Raw .release-please-manifest.json | ConvertFrom-Json).'.'
+          $got = (hab pkg exec chef/chef-load chef-load version) -join " "
+          Write-Host "chef-load version: $got (expected $want)"
+          if ($got -notlike "*$want*") { throw "unexpected version" }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chef-load-${{ matrix.target }}.hart
+          path: results/*.hart
+          retention-days: 3

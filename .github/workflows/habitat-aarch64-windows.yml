@@ -1,0 +1,112 @@
+---
+name: Habitat aarch64-windows
+
+# Publishes the aarch64-windows Chef Habitat package. Expeditor's habitat/build
+# pipeline (.bldr.toml) builds the other targets; this workflow does the same for
+# Windows on ARM, which that pipeline does not build (habitat-sh/habitat builds
+# its own aarch64-windows packages the same way: a GitHub Actions run on
+# windows-11-arm). Like Expeditor, it runs on every push to main.
+#
+# The package is uploaded to the unstable channel of the chef origin and promoted
+# to base-2025 right away, without waiting for the other targets.
+#
+# Uses the organization secret HAB_AUTH_TOKEN: a Chef Habitat Builder token that
+# can upload to the chef origin. It also downloads the origin's signing key.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: habitat-aarch64-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  HAB_AUTH_TOKEN: ${{ secrets.HAB_AUTH_TOKEN }}
+  HAB_ORIGIN: chef
+  HAB_LICENSE: accept-no-persist
+  HAB_NONINTERACTIVE: "true"
+  HAB_NOCOLORING: "true"
+  # The hab 2.2 studio is not in the base channel yet: bootstrap it from dev, as
+  # habitat-sh/habitat does for its own aarch64-windows builds. Remove once hab 2.2
+  # is released.
+  HAB_BOOTSTRAP_CHANNEL: dev
+  HAB_BLDR_CHANNEL: dev
+  HAB_INTERNAL_BLDR_CHANNEL: dev
+
+jobs:
+  publish:
+    name: Build and publish (aarch64-windows)
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check the Builder token
+        shell: pwsh
+        run: |
+          if (-not $env:HAB_AUTH_TOKEN) {
+            throw "The organization secret HAB_AUTH_TOKEN is not available to this repository."
+          }
+
+      - name: Install Chef Habitat
+        shell: pwsh
+        run: |
+          Set-ExecutionPolicy Bypass -Scope Process -Force
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          # Windows ARM: hab is not in the stable channel yet (hab 2.2), so install it
+          # from dev, as habitat-sh/habitat does for its own aarch64-windows builds.
+          # Use stable once hab 2.2 is released.
+          $channel = 'dev'
+          & ([scriptblock]::Create((New-Object System.Net.WebClient).DownloadString('https://raw.githubusercontent.com/habitat-sh/habitat/main/components/hab/install.ps1'))) -Channel $channel
+          # The installer edits the machine PATH, which the later steps of this job
+          # do not see: put its directory on the PATH of the next steps.
+          $habDir = 'C:\ProgramData\Habitat'
+          if (-not (Test-Path (Join-Path $habDir 'hab.exe'))) { throw "hab.exe was not installed to $habDir" }
+          Add-Content -Path $env:GITHUB_PATH -Value $habDir
+
+      # The package is signed with the chef origin key, which Builder hands out to
+      # the token's owner.
+      - name: Download the chef origin keys
+        shell: pwsh
+        run: |
+          hab origin key download chef
+          if ($LASTEXITCODE -ne 0) { throw "public key download failed" }
+          hab origin key download chef --auth $env:HAB_AUTH_TOKEN --secret
+          if ($LASTEXITCODE -ne 0) { throw "secret key download failed" }
+
+      - name: Build the package
+        shell: pwsh
+        run: |
+          hab pkg build habitat --keys chef
+          if ($LASTEXITCODE -ne 0) { throw "hab pkg build failed" }
+
+      # The built package must install and report the version in
+      # .release-please-manifest.json.
+      - name: Install the package and run it
+        shell: pwsh
+        run: |
+          hab pkg install (Get-ChildItem results/chef-chef-load-*.hart).FullName
+          $want = (Get-Content -Raw .release-please-manifest.json | ConvertFrom-Json).'.'
+          $got = (hab pkg exec chef/chef-load chef-load version) -join " "
+          Write-Host "chef-load version: $got (expected $want)"
+          if ($got -notlike "*$want*") { throw "unexpected version" }
+
+      - name: Upload to unstable and promote to base-2025
+        shell: pwsh
+        run: |
+          $hart = (Get-ChildItem results/chef-chef-load-*.hart).FullName
+          $ident = ((Get-Content results/last_build.env | Where-Object { $_ -match '^pkg_ident=' }) -replace '^pkg_ident=', '').Trim()
+          if (-not $ident) { throw "pkg_ident not found in results/last_build.env" }
+          hab pkg upload $hart --channel unstable
+          if ($LASTEXITCODE -ne 0) { throw "hab pkg upload failed" }
+          hab pkg promote $ident base-2025 aarch64-windows
+          if ($LASTEXITCODE -ne 0) { throw "hab pkg promote failed" }
+          Write-Host "Published $ident (aarch64-windows) to unstable and base-2025"

@@ -1,6 +1,8 @@
 # chef-load Change Log
 
-## Unreleased
+## [4.1.0](https://github.com/chef/chef-load/compare/v4.0.0...v4.1.0) (2026-12-21)
+
+### Notes
 
 * Add `chef-load precreate` to create clients and nodes ahead of time at a controlled, adaptive rate (`--rate`, `--concurrency`, `--verify`), resumable, writing a JSON Lines nodes file
 * Add `chef-load start --nodes_file` / `--use_precreated_nodes` to run sustained load from precreated nodes (no client or node creation, policy or run list taken from the file)
@@ -15,9 +17,6 @@
 * Release binaries now report the release version: the build stamped it through the pre-`/v4` module path, which was silently ignored, so they would have reported `4.0.0`. The release workflow now checks the version, and `make bin VERSION=x.y.z` stamps it too
 * release-please now also updates `pkg_version` in `habitat/plan.sh`
 
-## [4.1.0](https://github.com/chef/chef-load/compare/v4.0.0...v4.1.0) (2026-12-21)
-
-
 ### Features
 
 * add `chef-load precreate` and run `start` from precreated nodes ([96b6bca](https://github.com/chef/chef-load/commit/96b6bca068c701a62205523e7eb0c374b05208ac))
@@ -25,7 +24,6 @@
 * Add precreate: pre-create nodes, then run start from them; update Go and modules ([eced71f](https://github.com/chef/chef-load/commit/eced71fbd2292e7d2b0a56787449f061efc9c1bf))
 * log scheduler statistics every 15 seconds ([4b366bb](https://github.com/chef/chef-load/commit/4b366bbb5233f35ec69e0a0f9a3992afb0ea1d10))
 * log scheduler statistics every 15 seconds ([71a3373](https://github.com/chef/chef-load/commit/71a3373a7f4613656988382215e403aa33cc1e06))
-
 
 ### Bug Fixes
 
