@@ -259,3 +259,19 @@ func TestCLI_PrecreateRejectsBadLoadMode(t *testing.T) {
 	assert.Contains(t, out, "load_mode must be")
 	assert.Empty(t, srv.nodes, "nothing may be created with an invalid config")
 }
+
+func TestCLI_PrecreatePerNodeKeysWritesKeysNextToConfig(t *testing.T) {
+	srv := newFakeServer(t)
+	cfg := cliFixture(t, srv, 5, "per_node_keys = true")
+
+	out, code := runCLI(t, "precreate", "--config", cfg, "--rate", "0", "--concurrency", "4")
+	require.Equal(t, 0, code, out)
+	keyDir := filepath.Join(filepath.Dir(cfg), "cli-node-keys")
+	for i := 0; i < 5; i++ {
+		info, err := os.Stat(filepath.Join(keyDir, "cli-"+itoa(i)+".pem"))
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
+	assert.NotContains(t, out, "PRIVATE KEY")
+	assert.Len(t, srv.clients, 5)
+}

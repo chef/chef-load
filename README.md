@@ -425,6 +425,60 @@ a header line followed by one line per node.
 When `start` uses a nodes file, `num_nodes` is taken from the file. The nodes are spread evenly across `interval` like
 any other `start` run.
 
+## Per-node client identity (`per_node_keys`)
+
+By default every simulated node signs its requests with the one `client_name`/`client_key`, so the Chef Server sees a
+single requestor. With `per_node_keys = true` each node authenticates as itself, like a real chef-client:
+
+* chef-load generates an RSA-2048 key per node on the load host (`crypto/rand`, a bounded number of workers) and stores
+  it as `<node_key_dir>/<node name>.pem`, mode 0600 (directory 0700). An existing key is reused, so reruns and
+  `precreate` followed by `start` work. A key file with the wrong mode or content is an error and is never overwritten.
+* The node's client is created with its `public_key` in the same `POST clients`, signed by `client_name`/`client_key`.
+* All other requests of the node (node, cookbooks, roles, environments, policies, bookshelf, reports, data collector
+  through the Chef API) are signed with the node's own name and key. The node object is created by the node's own client,
+  which makes it the owner, as for a real chef-client. If `precreate` finds a node that already exists (for example
+  created earlier by the admin), it adds the node's client to that node's read and update ACL, and replaces the client's
+  default key if the server holds a different one.
+* All identities share one HTTP transport (one connection pool and TLS session cache).
+
+| Setting | Flag | Default | Meaning |
+| --- | --- | --- | --- |
+| `per_node_keys` | `--per_node_keys` | false | Opt in. When false nothing changes. |
+| `node_key_dir` | `--node_key_dir` | `<node_name_prefix>-node-keys` next to the nodes file, else next to the config file (or in `$HOME`) | Where the keys live. Keep it between `precreate` and `start`. |
+
+It needs `chef_server_url`, `client_name` and `client_key`. With `skip_client_creation` or a nodes file, the keys must
+already exist (made by `precreate`). `per_node_keys` overrides `chef_server_creates_client_key` (a warning is logged).
+The `Run ended` and startup log lines carry `identity` (the name requests are signed with) and `per_node_keys`.
+The key directory holds private keys: protect it and delete it with the test.
+
+### Example: `precreate`, then `start`, with per-node keys
+
+Set `per_node_keys = true` in the config (or pass `--per_node_keys` to both commands) and keep `node_key_dir` the same
+for both. The default directory is derived from the nodes file, so with the default settings the two commands agree.
+
+```sh
+# 1. create the clients (with their public keys) and the nodes; the keys are written to <prefix>-node-keys/
+chef-load precreate --config chef-load.toml --num_nodes 1000 --per_node_keys
+
+# 2. run from those nodes: every request is signed by the node itself, no key is generated
+chef-load start --config chef-load.toml --use_precreated_nodes --interval 30 --per_node_keys
+
+# 3. when the test is over, delete the clients and nodes on the server, then the private keys on this host
+rm -r ./<node_name_prefix>-node-keys
+```
+
+What `precreate` does for each node:
+
+| Situation | Action |
+| --- | --- |
+| Node and client do not exist | Make (or reuse) the key. `client_name` creates the client with the public key. The node's own client creates the node, so it owns it. |
+| Client exists, holds another key | Replace its default key with this node's key, otherwise every request of the node is rejected with 401. |
+| Node exists, made by another identity | Add the node's client to the node's read and update ACL, keeping the existing entries. |
+
+`start` generates no keys when it runs from a nodes file: a node with no key file stops the run with an error, because the
+server only has the public half. If you lose the key directory, run `precreate` again: it makes new keys and replaces the
+default key of each existing client.
+
 ## Generation of nodes, actions and/or reports
 
 Chef-load can also be used to generate a subset of data into a Chef Automate server.

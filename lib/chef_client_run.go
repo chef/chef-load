@@ -35,6 +35,8 @@ func ChefClientRun(config *Config, n runner, requests chan *request, done chan i
 	nodeName, firstRun := n.NodeName, n.FirstRun
 	var (
 		nodeClient             chef.Client
+		adminClient            chef.Client // signs the creation of the node's client in per_node_keys mode
+		nodePublicKey          string
 		ohaiJSON               map[string]interface{}
 		convergeJSON           = map[string]interface{}{}
 		complianceJSON         = map[string]interface{}{}
@@ -143,14 +145,20 @@ func ChefClientRun(config *Config, n runner, requests chan *request, done chan i
 	)
 	closer := func() {
 		endRunCounter(nodeName)
-		logger.WithFields(runEndedFields(nodeName, runUUID.String(), firstRun, time.Since(runStart), counter, aborted)).Info(RunEndedMsg)
+		fields := runEndedFields(nodeName, runUUID.String(), firstRun, time.Since(runStart), counter, aborted)
+		addIdentityFields(fields, config, nodeName)
+		logger.WithFields(fields).Info(RunEndedMsg)
 		done <- int(nodeNumber)
 	}
 	defer closer()
 
 	if config.RunChefClient {
 		var err error
-		nodeClient, err = getAPIClient(config.ClientName, config.ClientKey, config.ChefServerURL, config.RequestTimeoutSeconds)
+		if config.PerNodeKeys {
+			nodeClient, adminClient, nodePublicKey, err = perNodeClients(config, nodeName, firstRun && !skipClientCreation)
+		} else {
+			nodeClient, err = getAPIClient(config.ClientName, config.ClientKey, config.ChefServerURL, config.RequestTimeoutSeconds)
+		}
 		if err != nil {
 			aborted = true
 			log.WithFields(log.Fields{"node_name": nodeName, "error": err}).Error("Skipping chef-client run")
@@ -182,10 +190,16 @@ func ChefClientRun(config *Config, n runner, requests chan *request, done chan i
 				"name":      nodeName,
 				"validator": false,
 			}
-			if config.ChefServerCreatesClientKey {
+			createClient := nodeClient
+			if config.PerNodeKeys {
+				// The admin identity creates the client; the node then
+				// acts as itself.
+				clientBody["public_key"] = nodePublicKey
+				createClient = adminClient
+			} else if config.ChefServerCreatesClientKey {
 				clientBody["create_key"] = config.ChefServerCreatesClientKey
 			}
-			_, _ = apiRequestPhase(phaseEnroll, nodeClient, nodeName, config.ChefVersion, "POST", "clients", clientBody, nil, nil, requests) //nolint:bodyclose
+			_, _ = apiRequestPhase(phaseEnroll, createClient, nodeName, config.ChefVersion, "POST", "clients", clientBody, nil, nil, requests) //nolint:bodyclose
 		}
 
 		res, err := apiRequestPhase(enrollPhase, nodeClient, nodeName, config.ChefVersion, "GET", "nodes/"+nodeName, nil, &node, nil, requests) //nolint:bodyclose
