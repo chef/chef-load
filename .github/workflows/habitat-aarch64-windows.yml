@@ -103,8 +103,13 @@ jobs:
         shell: pwsh
         run: |
           $hart = (Get-ChildItem results/chef-chef-load-*.hart).FullName
-          $ident = ((Get-Content results/last_build.env | Where-Object { $_ -match '^pkg_ident=' }) -replace '^pkg_ident=', '').Trim()
-          if (-not $ident) { throw "pkg_ident not found in results/last_build.env" }
+          # Windows builds write results/last_build.ps1, not last_build.env: take the
+          # identifier from the artifact name, chef-chef-load-<version>-<release>-<target>.hart.
+          Get-ChildItem results | ForEach-Object { Write-Host $_.Name }
+          if ((Split-Path $hart -Leaf) -notmatch '^chef-chef-load-(?<version>[^-]+)-(?<release>\d{14})-aarch64-windows\.hart$') {
+            throw "unexpected artifact name: $hart"
+          }
+          $ident = "chef/chef-load/$($Matches.version)/$($Matches.release)"
           hab pkg upload $hart --channel unstable
           if ($LASTEXITCODE -ne 0) { throw "hab pkg upload failed" }
           hab pkg promote $ident base-2025 aarch64-windows
