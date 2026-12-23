@@ -11,10 +11,13 @@ pipelines:
         - HAB_STUDIO_SECRET_HAB_NONINTERACTIVE: "true"
       definition: .expeditor/build.habitat.yml
 
-# Every package is published to unstable when it is built. The Chef Habitat
-# stable channel is deprecated and not used: packages are then promoted to base-2025.
+# Every package is published to unstable when it is built, then promoted to the first
+# channel below, then to the next. unstable must NOT be listed: with it as the first
+# channel, "promote to the first channel" is a no-op and nothing is ever promoted
+# (https://expeditor.chef.io/docs/pipelines/habitat/). The Chef Habitat stable channel
+# is deprecated and not used.
 artifact_channels:
-  - unstable
+  - base
   - base-2025
 
 subscriptions:
@@ -27,7 +30,12 @@ subscriptions:
             - "Expeditor: Skip Habitat"
             - "Expeditor: Skip All"
 
-  # Promote every built package from unstable to base-2025 once all targets are published.
+  # Once all targets are published to unstable, promote every package to base.
   - workload: buildkite_hab_build_group_published:{{agent_id}}:*
+    actions:
+      - built_in:promote_habitat_packages
+
+  # Promoting to base then promotes it on to base-2025.
+  - workload: project_promoted:{{agent_id}}:base:*
     actions:
       - built_in:promote_habitat_packages
