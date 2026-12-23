@@ -80,8 +80,8 @@ make bin                          # linux/amd64 binary into bin/ (GOOS/GOARCH ov
 - release-please's workflow calls `release.yml` (tags made with `GITHUB_TOKEN` do not trigger other workflows) to upload the
   GitHub release assets; `release.yml` also runs by hand with a `tag` input to backfill. Platforms are `PLATFORMS` in the `Makefile`.
 - Expeditor's `habitat/build` builds the targets in `.bldr.toml` (without that file only x86_64-linux is built) and promotes
-  `unstable` -> `base-2025`. aarch64-windows is not built by Expeditor:
-  `habitat-aarch64-windows.yml` builds it on `windows-11-arm` on every push to `main` and uploads it to `unstable` and `base-2025`
+  `unstable` -> `base` -> `base-2025` (`unstable` must not be in `artifact_channels`, or nothing is promoted). aarch64-windows is not built by Expeditor:
+  `habitat-aarch64-windows.yml` builds it on `windows-11-arm` on every push to `main` and uploads it to `unstable` and promotes it to `base` and `base-2025`
   (org secret `HAB_AUTH_TOKEN`, which also supplies the `chef` signing key). The `habitat.yml` workflow builds every target on pull requests.
 
 ## Do not

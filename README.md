@@ -46,7 +46,7 @@ hab pkg install chef/chef-load
 hab pkg binlink chef/chef-load chef-load
 ```
 
-The package is published for x86_64-linux, aarch64-linux, aarch64-darwin, x86_64-windows and aarch64-windows (built by a GitHub Actions workflow), to the `unstable` and `base-2025` channels. Use `--channel base-2025` to install from it.
+The package is published for x86_64-linux, aarch64-linux, aarch64-darwin, x86_64-windows and aarch64-windows (built by a GitHub Actions workflow), to the `unstable`, `base` and `base-2025` channels. Use `--channel base-2025` to install from it.
 
 ### Install onto AWS EC2 with Habitat
 
