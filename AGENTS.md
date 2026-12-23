@@ -16,7 +16,7 @@ chef-load simulates Chef Infra Client API traffic against a Chef Infra Server an
 | `lib/generator.go`, `lib/chef_actions.go`, `lib/compliance_generator.go`, `lib/liveness_agent.go` | The `generate` command's data |
 | `lib/util.go` | `apiRequest()`, the shared API client, JSON file cache, request-profile aggregation |
 | `lib/data_collector.go` | Automate data-collector client and message bodies |
-| `habitat/`, `.expeditor/` | Habitat plan and release pipeline |
+| `habitat/`, `.bldr.toml`, `.expeditor/` | Habitat plans (`plan.sh`: linux/macOS, `plan.ps1`: Windows), build targets and Expeditor pipeline |
 | `sample-data/` | Sample ohai, converge and compliance JSON |
 
 ## Commands
@@ -49,7 +49,7 @@ make bin                          # linux/amd64 binary into bin/ (GOOS/GOARCH ov
 - Tests use `testify`. Anything that talks to a server uses `httptest` (see `fakeChefServer` in `lib/precreate_test.go`).
   Never need a real Chef Server for `go test`.
 - Source files carry the Apache 2.0 header used in the existing files.
-- Docs ship with the code: update `README.md`, `CHANGELOG.md` (an `Unreleased` section) and the sample config in the same change.
+- Docs ship with the code: update `README.md`, and the sample config in the same change. Do not edit `CHANGELOG.md`: release-please generates it from the conventional-commit subjects (`feat:`, `fix:`, ...), so put the user-visible summary in the commit/PR title.
 - Commits need a DCO sign-off (`git commit -s`). PRs that were written with AI assistance say so, naming the agent, version and model.
 
 ## Behavior to know before changing things
@@ -76,6 +76,16 @@ make bin                          # linux/amd64 binary into bin/ (GOOS/GOARCH ov
 - The liveness agent starts one goroutine per ping with no bound.
 - `lib/version.go` and `habitat/plan.sh` are updated by release-please (the `x-release-please-version` marker on the version line). Release binaries are stamped through `-ldflags -X github.com/chef/chef-load/v4/lib.VERSION`; the path must include `/v4` or the flag silently does nothing, and the release workflow fails if the binary reports the wrong version.
 - The default `DataCollectorToken` in `lib/config.go` is the well-known Automate test token, not a secret.
+
+## Releases
+
+- `CHANGELOG.md` is written by release-please (no `Unreleased` section; do not edit it by hand).
+- release-please's workflow calls `release.yml` (tags made with `GITHUB_TOKEN` do not trigger other workflows) to upload the
+  GitHub release assets; `release.yml` also runs by hand with a `tag` input to backfill. Platforms are `PLATFORMS` in the `Makefile`.
+- Expeditor's `habitat/build` builds the targets in `.bldr.toml` (without that file only x86_64-linux is built) and promotes
+  `unstable` -> `base-2025`. aarch64-windows is not built by Expeditor:
+  `habitat-aarch64-windows.yml` builds it on `windows-11-arm` on every push to `main` and uploads it to `unstable` and `base-2025`
+  (org secret `HAB_AUTH_TOKEN`, which also supplies the `chef` signing key). The `habitat.yml` workflow builds every target on pull requests.
 
 ## Do not
 

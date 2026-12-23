@@ -6,6 +6,9 @@ on:
     branches: ["main"]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   yamllint:
     runs-on: ubuntu-latest
@@ -110,3 +113,24 @@ jobs:
           cache: true
       - name: Build
         run: GO111MODULE=on CGO_ENABLED=0 GOARCH=amd64 GOOS=linux go build -o bin/ ./
+
+  # Windows on ARM: build the windows/arm64 binary and run it natively.
+  windows-arm64:
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build and run the windows/arm64 binary
+        shell: pwsh
+        run: |
+          $env:CGO_ENABLED = "0"
+          go env GOOS GOARCH
+          go build -ldflags "-X github.com/chef/chef-load/v4/lib.VERSION=0.0.0-ci" -o chef-load.exe ./
+          if ($LASTEXITCODE -ne 0) { throw "go build failed" }
+          $got = (./chef-load.exe version) -join " "
+          Write-Host "chef-load version: $got"
+          if ($got -ne "chef-load 0.0.0-ci") { throw "unexpected version output: $got" }
+          ./chef-load.exe init | Select-Object -First 3

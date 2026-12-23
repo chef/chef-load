@@ -1,13 +1,29 @@
 ---
 name: Release
 
+# Builds the release binaries and attaches them to the GitHub release for a tag.
+#
+# - Called by release-please.yml right after release-please creates a release.
+#   Tags and releases created with GITHUB_TOKEN do not trigger other workflows,
+#   so a `push: tags` trigger would never fire for them.
+# - Run manually (Actions -> Release -> Run workflow) to backfill assets for an
+#   existing release, e.g. v4.1.0.
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag to build and upload assets for (e.g. v4.1.0)"
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and upload assets for (e.g. v4.1.0)"
+        required: true
+        type: string
 
 permissions:
-  contents: write  # needed to create GitHub releases
+  contents: write  # needed to upload release assets
 
 jobs:
   release:
@@ -15,63 +31,68 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Validate tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid tag '${TAG}' (expected vMAJOR.MINOR.PATCH)"
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
 
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
 
-      # Cross-compile the binary for each target platform.
+      # Linux, macOS (arm64) and Windows, amd64 and arm64 (see PLATFORMS in the Makefile).
+      # lib/version.go holds the version without the leading "v" (tag v4.1.0 -> 4.1.0).
       - name: Build release binaries
         env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          # lib/version.go holds the version without the leading "v" (tag v4.1.0 -> 4.1.0).
-          VERSION="${TAG#v}"
-          # The module path includes /v4; with any other path -X silently does nothing.
-          LDFLAGS="-X github.com/chef/chef-load/v4/lib.VERSION=${VERSION}"
-
-          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -ldflags "${LDFLAGS}" -o chef-load-linux-amd64        ./
-          CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -ldflags "${LDFLAGS}" -o chef-load-linux-arm64        ./
-          CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -ldflags "${LDFLAGS}" -o chef-load-darwin-amd64       ./
-          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -ldflags "${LDFLAGS}" -o chef-load-darwin-arm64       ./
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags "${LDFLAGS}" -o chef-load-windows-amd64.exe ./
-          CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -ldflags "${LDFLAGS}" -o chef-load-windows-arm64.exe ./
+          TAG: ${{ inputs.tag }}
+        run: make dist VERSION="${TAG#v}"
 
       # Fail the release if the version was not stamped into the binary.
       - name: Check the binary reports the release version
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag }}
         run: |
           expected="chef-load ${TAG#v}"
-          actual="$(./chef-load-linux-amd64 version)"
+          actual="$("./dist/chef-load_${TAG}_linux_amd64/chef-load" version)"
           echo "expected: ${expected}"
           echo "actual:   ${actual}"
           test "${actual}" = "${expected}"
 
-      # Produce a SHA-256 checksum file so users can verify downloads.
-      - name: Generate checksums
+      # chef-load_vX.Y.Z_<os>_<arch>.tar.gz (.zip on Windows) and a SHA-256 checksum file.
+      - name: Package and checksum
+        env:
+          TAG: ${{ inputs.tag }}
         run: |
-          sha256sum \
-            chef-load-linux-amd64 \
-            chef-load-linux-arm64 \
-            chef-load-darwin-amd64 \
-            chef-load-darwin-arm64 \
-            chef-load-windows-amd64.exe \
-            chef-load-windows-arm64.exe \
-            > checksums.txt
-          cat checksums.txt
+          cd dist
+          for dir in chef-load_"${TAG}"_*/; do
+            name="${dir%/}"
+            cp ../LICENSE ../README.md "${dir}"
+            if [[ "${name}" == *_windows_* ]]; then
+              (cd "${dir}" && zip -q "../${name}.zip" ./*)
+            else
+              tar -czf "${name}.tar.gz" -C "${dir}" .
+            fi
+          done
+          sha256sum chef-load_"${TAG}"_*.tar.gz chef-load_"${TAG}"_*.zip > "chef-load_${TAG}_checksums.txt"
+          cat "chef-load_${TAG}_checksums.txt"
 
-      - name: Create GitHub Release
+      - name: Upload release assets
         uses: softprops/action-gh-release@v3
         with:
-          generate_release_notes: true
+          # release-please already created the release and wrote its notes;
+          # only attach the assets (the release is created if it is missing).
+          tag_name: ${{ inputs.tag }}
+          fail_on_unmatched_files: true
           files: |
-            chef-load-linux-amd64
-            chef-load-linux-arm64
-            chef-load-darwin-amd64
-            chef-load-darwin-arm64
-            chef-load-windows-amd64.exe
-            chef-load-windows-arm64.exe
-            checksums.txt
+            dist/chef-load_*.tar.gz
+            dist/chef-load_*.zip
+            dist/chef-load_*_checksums.txt

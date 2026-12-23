@@ -1,5 +1,15 @@
 ---
+# Shim definition for the habitat/build pipeline (see config.yml). The packages
+# and targets to build are listed in ../.bldr.toml.
 origin: chef
+
+expeditor:
+  defaults:
+    buildkite:
+      retry:
+        automatic:
+          limit: 1
+
 studio_secrets:
   CI:
     value: "true"

@@ -1,6 +1,8 @@
 # chef-load Change Log
 
-## Unreleased
+## [4.1.0](https://github.com/chef/chef-load/compare/v4.0.0...v4.1.0) (2026-12-21)
+
+### Notes
 
 * Add `chef-load precreate` to create clients and nodes ahead of time at a controlled, adaptive rate (`--rate`, `--concurrency`, `--verify`), resumable, writing a JSON Lines nodes file
 * Add `chef-load start --nodes_file` / `--use_precreated_nodes` to run sustained load from precreated nodes (no client or node creation, policy or run list taken from the file)
@@ -14,8 +16,6 @@
 * `habitat/plan.sh` has no Go or glibc dependency: it downloads the official Go toolchain that `go.mod` asks for (checked against its published SHA-256), resolves build dependencies from `base-2025`, sets a build environment for downloaded modules and pins `GOTOOLCHAIN=local`; the Habitat service can set `nodes_file` and `use_precreated_nodes`
 * Release binaries now report the release version: the build stamped it through the pre-`/v4` module path, which was silently ignored, so they would have reported `4.0.0`. The release workflow now checks the version, and `make bin VERSION=x.y.z` stamps it too
 * release-please now also updates `pkg_version` in `habitat/plan.sh`
-
-## [4.1.0](https://github.com/chef/chef-load/compare/v4.0.0...v4.1.0) (2026-12-21)
 
 ### Features
 

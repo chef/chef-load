@@ -30,7 +30,8 @@ Prebuilt chef-load binary files are available on chef-load's "Releases" page.
 
 <https://github.com/chef/chef-load/releases>
 
-Each release has binaries for Linux, macOS and Windows (amd64 and arm64) and a `checksums.txt` file with their SHA-256 sums.
+Each release has archives for Linux (amd64, arm64), macOS (arm64) and Windows (amd64, arm64), named
+`chef-load_vX.Y.Z_<os>_<arch>.tar.gz` (`.zip` on Windows), and a `chef-load_vX.Y.Z_checksums.txt` file with their SHA-256 sums.
 
 ### Install via Habitat
 
@@ -44,6 +45,8 @@ Follow these steps to install the latest version of chef-load from the habitat d
 hab pkg install chef/chef-load
 hab pkg binlink chef/chef-load chef-load
 ```
+
+The package is published for x86_64-linux, aarch64-linux, aarch64-darwin, x86_64-windows and aarch64-windows (built by a GitHub Actions workflow), to the `unstable` and `base-2025` channels. Use `--channel base-2025` to install from it.
 
 ### Install onto AWS EC2 with Habitat
 
@@ -540,6 +543,12 @@ You can also set the OS and arch:
 make bin GOOS=$GOOS GOARCH=$GOARCH
 ```
 
+To build every release platform (linux, windows: amd64 and arm64; macOS: arm64) into `dist/`:
+
+```bash
+make dist VERSION=4.1.0
+```
+
 ### Natively with Habitat
 
 To build chef-load using habitat you have to first, install Habitat: <https://www.habitat.sh/docs/install-habitat/>
@@ -547,6 +556,8 @@ To build chef-load using habitat you have to first, install Habitat: <https://ww
 The plan has no Go (or glibc) dependency. It downloads the official Go toolchain that `go.mod` asks for, checks it
 against the SHA-256 published next to the archive, and builds with it (`habitat/lib/go-toolchain.sh`). It also
 downloads the Go modules, so the studio needs network access. A Go bump in `go.mod` needs no change to the plan.
+`habitat/plan.sh` builds x86_64-linux, aarch64-linux and aarch64-darwin (Habitat builds each target natively);
+`habitat/plan.ps1` builds Windows. The targets built on release are listed in `.bldr.toml`.
 
 Get and install chef-load:
 
