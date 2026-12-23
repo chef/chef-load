@@ -329,6 +329,21 @@ func runEndedFields(nodeName, runUUID string, firstRun bool, duration time.Durat
 	return f
 }
 
+// identityLabel is the value of the "identity" log field: the X-Ops-UserId the
+// requests are signed with (the node name with per_node_keys, else client_name).
+func identityLabel(config *Config, nodeName string) string {
+	if config.PerNodeKeys {
+		return nodeName
+	}
+	return config.ClientName
+}
+
+// addIdentityFields adds the request identity to a Run ended line.
+func addIdentityFields(f log.Fields, config *Config, nodeName string) {
+	f["identity"] = identityLabel(config, nodeName)
+	f["per_node_keys"] = config.PerNodeKeys
+}
+
 // --- identity ---------------------------------------------------------------
 
 var (

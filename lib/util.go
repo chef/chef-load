@@ -130,6 +130,8 @@ func loadOhai(config *Config, nodeName string) map[string]interface{} {
 type apiClientKey struct {
 	name, keyPath, serverURL string
 	timeoutSeconds           int
+	// sharedTransport is set in per_node_keys mode, see getSharedAPIClient.
+	sharedTransport bool
 }
 
 var (
@@ -143,8 +145,26 @@ var (
 //
 // timeoutSeconds is the overall timeout of every request (0 = none).
 func getAPIClient(clientName, privateKeyPath, chefServerURL string, timeoutSeconds int) (chef.Client, error) {
+	return getAPIClientCached(clientName, privateKeyPath, chefServerURL, timeoutSeconds, false)
+}
+
+// getSharedAPIClient is getAPIClient for per_node_keys mode: the client (the
+// admin one that creates the node clients as well as every node's own client)
+// uses the one process-wide HTTP transport, so N identities share one
+// connection pool and TLS session cache instead of N. The cache key includes
+// the client name, which in this mode is the node name.
+func getSharedAPIClient(clientName, privateKeyPath, chefServerURL string, timeoutSeconds int) (chef.Client, error) {
+	return getAPIClientCached(clientName, privateKeyPath, chefServerURL, timeoutSeconds, true)
+}
+
+var (
+	sharedTransportOnce sync.Once
+	sharedTransport     *http.Transport
+)
+
+func getAPIClientCached(clientName, privateKeyPath, chefServerURL string, timeoutSeconds int, shared bool) (chef.Client, error) {
 	timeoutSeconds = max(timeoutSeconds, 0)
-	key := apiClientKey{clientName, privateKeyPath, chefServerURL, timeoutSeconds}
+	key := apiClientKey{clientName, privateKeyPath, chefServerURL, timeoutSeconds, shared}
 
 	apiClientsMu.Lock()
 	defer apiClientsMu.Unlock()
@@ -176,6 +196,12 @@ func getAPIClient(clientName, privateKeyPath, chefServerURL string, timeoutSecon
 		tr.MaxIdleConns = 1024
 		tr.MaxIdleConnsPerHost = 1024
 		tr.IdleConnTimeout = 90 * time.Second
+		if shared {
+			// The first client's transport (go-chef's settings plus the
+			// limits above) becomes the one every shared client uses.
+			sharedTransportOnce.Do(func() { sharedTransport = tr })
+			client.Client = &http.Client{Transport: sharedTransport, Timeout: client.Client.Timeout}
+		}
 	}
 
 	apiClients[key] = client

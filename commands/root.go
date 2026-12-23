@@ -79,6 +79,8 @@ func init() {
 	rootCmd.PersistentFlags().Int("request_timeout_seconds", 60, "Overall timeout in seconds of every Chef Server and data collector request (0 = no timeout)")
 	rootCmd.PersistentFlags().String("nodes_file", "", "Nodes file written by 'chef-load precreate' (default <node_name_prefix>-nodes.jsonl next to the config file)")
 	rootCmd.PersistentFlags().Bool("use_precreated_nodes", false, "With 'start': run from the default nodes file created by 'chef-load precreate'")
+	rootCmd.PersistentFlags().Bool("per_node_keys", false, "Every simulated node signs its requests with its own client name and RSA key (see node_key_dir)")
+	rootCmd.PersistentFlags().String("node_key_dir", "", "Directory of the per-node keys used with per_node_keys (default <node_name_prefix>-node-keys next to the nodes file or config file)")
 	if err := viper.BindPFlags(rootCmd.PersistentFlags()); err != nil {
 		log.WithField("error", err).Fatal("Failed to bind root flags")
 	}
@@ -126,6 +128,17 @@ func configFromViper() (*chef_load.Config, error) {
 		if err := applyNodesFileDefault(&cfg); err != nil {
 			return nil, err
 		}
+	}
+
+	if cfg.PerNodeKeys && cfg.NodeKeyDir == "" {
+		dir, err := chef_load.ResolveNodeKeyDir("", cfg.NodesFile, configFileInUse(), cfg.NodeNamePrefix)
+		if err != nil {
+			return nil, err
+		}
+		cfg.NodeKeyDir = dir
+	}
+	if err := chef_load.ValidatePerNodeKeys(&cfg); err != nil {
+		return nil, err
 	}
 
 	if cfg.DataCollectorURL != "" && cfg.ChefServerURL == "" {

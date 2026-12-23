@@ -91,6 +91,12 @@ type Config struct {
 	NodeReplacementRate          float64    `mapstructure:"node_replacement_rate"`
 	RequestTimeoutSeconds        int        `mapstructure:"request_timeout_seconds"`
 
+	// PerNodeKeys makes every simulated node authenticate as itself (its own
+	// client name and RSA key) instead of signing with client_name/client_key.
+	// NodeKeyDir holds the per-node key files.
+	PerNodeKeys bool   `mapstructure:"per_node_keys"`
+	NodeKeyDir  string `mapstructure:"node_key_dir"`
+
 	// Pre-created nodes. NodesFile is the manifest written by `chef-load
 	// precreate` and read by `chef-load start`. UsePrecreatedNodes makes start
 	// use the manifest at its default location when NodesFile is not set.
@@ -149,6 +155,7 @@ func Default() Config {
 		NodeSaveFrequency:            1.0,
 		RequestTimeoutSeconds:        defaultRequestTimeoutSeconds,
 		ChefServerCreatesClientKey:   false,
+		PerNodeKeys:                  false,
 		EnableReporting:              false,
 		RandomData:                   false,
 		LivenessAgent:                false,
@@ -336,6 +343,17 @@ func PrintSampleConfig() {
 # chef-load simulates this behavior. However, if you want chef-load to ask the Chef Server to create a client key
 # when the client object is created then set chef_server_creates_client_key to true.
 # chef_server_creates_client_key = false
+
+# per_node_keys makes every simulated node authenticate as itself, like a real chef-client: chef-load
+# generates an RSA-2048 key per node (stored 0600 as <node_key_dir>/<node name>.pem and reused when it
+# exists), creates the node's client with its public key (client_name/client_key signs that creation) and
+# signs all of the node's other requests with the node's own name and key. The Chef Server then sees one
+# requestor per node instead of one for all of them. All identities share one HTTP connection pool.
+# Needs chef_server_url, client_name and client_key. Overrides chef_server_creates_client_key.
+# With "chef-load precreate" the keys are made there; "chef-load start --nodes_file" then reuses them,
+# so keep node_key_dir. Default: <node_name_prefix>-node-keys next to the nodes file (or the config file).
+# per_node_keys = false
+# node_key_dir = "/path/to/chef-load-node-keys"
 
 # Specify how often to save nodes at the end of the chef client run.
 # 0.0 is never, 1.0 is always, and a number in between represents the percent of runs

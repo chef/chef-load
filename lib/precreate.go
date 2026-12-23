@@ -18,7 +18,9 @@
 package chef_load
 
 import (
+	"bytes"
 	"context"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
@@ -94,9 +96,20 @@ func Precreate(ctx context.Context, config *Config) (*PrecreateResult, error) {
 	if err := validatePrecreateConfig(config); err != nil {
 		return nil, err
 	}
+	if err := ValidatePerNodeKeys(config); err != nil {
+		return nil, err
+	}
 	setupRequestLogger(config)
 
-	client, err := getAPIClient(config.ClientName, config.ClientKey, config.ChefServerURL, config.RequestTimeoutSeconds)
+	var (
+		client chef.Client
+		err    error
+	)
+	if config.PerNodeKeys {
+		client, err = getSharedAPIClient(config.ClientName, config.ClientKey, config.ChefServerURL, config.RequestTimeoutSeconds)
+	} else {
+		client, err = getAPIClient(config.ClientName, config.ClientKey, config.ChefServerURL, config.RequestTimeoutSeconds)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -150,12 +163,14 @@ func Precreate(ctx context.Context, config *Config) (*PrecreateResult, error) {
 	}
 
 	log.WithFields(log.Fields{
-		"nodes":       config.NumNodes,
-		"rate":        config.PrecreateRate,
-		"concurrency": config.PrecreateConcurrency,
-		"verify":      config.PrecreateVerify,
-		"nodes_file":  config.NodesFile,
-		"in_file":     len(p.known),
+		"nodes":         config.NumNodes,
+		"rate":          config.PrecreateRate,
+		"concurrency":   config.PrecreateConcurrency,
+		"verify":        config.PrecreateVerify,
+		"nodes_file":    config.NodesFile,
+		"identity":      identityLabel(config, "<node_name>"),
+		"per_node_keys": config.PerNodeKeys,
+		"in_file":       len(p.known),
 	}).Info("Pre-creating nodes")
 
 	// Aggregate API requests for the final profile.
@@ -309,6 +324,23 @@ func (p *precreator) precreateNode(ctx context.Context, index int) bool {
 
 	createdAny := false
 
+	// per_node_keys: the node's key (made now or reused) and the client that
+	// signs as the node.
+	var nodeClient chef.Client
+	nodePublicKey := ""
+	if p.config.PerNodeKeys {
+		keyPath, _, err := ensureNodeKey(p.config.NodeKeyDir, name, true)
+		if err == nil {
+			nodePublicKey, err = nodePublicKeyPEM(keyPath)
+		}
+		if err == nil {
+			nodeClient, err = getSharedAPIClient(name, keyPath, p.config.ChefServerURL, p.config.RequestTimeoutSeconds)
+		}
+		if err != nil {
+			return p.fail(name, "prepare node key", err)
+		}
+	}
+
 	clientExists := false
 	if p.verify {
 		status, err := p.call(ctx, name, "GET", "clients/"+name, nil, nil)
@@ -319,7 +351,9 @@ func (p *precreator) precreateNode(ctx context.Context, index int) bool {
 	}
 	if !clientExists {
 		body := map[string]interface{}{"admin": false, "name": name, "validator": false}
-		if p.config.ChefServerCreatesClientKey {
+		if p.config.PerNodeKeys {
+			body["public_key"] = nodePublicKey
+		} else if p.config.ChefServerCreatesClientKey {
 			body["create_key"] = true
 		}
 		status, err := p.call(ctx, name, "POST", "clients", body, nil)
@@ -327,6 +361,13 @@ func (p *precreator) precreateNode(ctx context.Context, index int) bool {
 			return p.fail(name, "create client", err)
 		}
 		createdAny = createdAny || status != http.StatusConflict
+		clientExists = status == http.StatusConflict
+	}
+	if p.config.PerNodeKeys && clientExists {
+		// The client was there before: make sure the server holds our key.
+		if err := p.reconcileClientKey(ctx, name, nodePublicKey); err != nil {
+			return p.fail(name, "check client key", err)
+		}
 	}
 
 	nodeExists := false
@@ -338,6 +379,11 @@ func (p *precreator) precreateNode(ctx context.Context, index int) bool {
 		}
 		if status == http.StatusOK {
 			nodeExists = true
+			if p.config.PerNodeKeys {
+				if err := p.grantNodeAccess(ctx, name); err != nil {
+					return p.fail(name, "grant the node access to its node", err)
+				}
+			}
 			if !inManifest {
 				// The server is the source of truth for a node we did not create.
 				spec = specFromServerNode(p.config, index, serverNode)
@@ -346,9 +392,21 @@ func (p *precreator) precreateNode(ctx context.Context, index int) bool {
 	}
 	if !nodeExists {
 		body := p.buildNode(ctx, spec)
-		status, err := p.call(ctx, name, "POST", "nodes", body, nil)
+		creator := p.client
+		if p.config.PerNodeKeys {
+			// Like a real chef-client the node's own client creates the
+			// node, which makes that client the owner (read/update ACL).
+			creator = nodeClient
+		}
+		status, err := p.callAs(ctx, creator, name, "POST", "nodes", body, nil)
 		if err != nil {
 			return p.fail(name, "create node", err)
+		}
+		if status == http.StatusConflict && p.config.PerNodeKeys {
+			// Created by someone else (verify is off): same as above.
+			if err := p.grantNodeAccess(ctx, name); err != nil {
+				return p.fail(name, "grant the node access to its node", err)
+			}
 		}
 		createdAny = createdAny || status != http.StatusConflict
 	}
@@ -382,13 +440,18 @@ func (p *precreator) fail(name, what string, err error) bool {
 // transiently; 404 and 409 are returned as normal statuses; any other status
 // is an error.
 func (p *precreator) call(ctx context.Context, nodeName, method, url string, body, v interface{}) (int, error) {
+	return p.callAs(ctx, p.client, nodeName, method, url, body, v)
+}
+
+// callAs is call signed by the given client.
+func (p *precreator) callAs(ctx context.Context, client chef.Client, nodeName, method, url string, body, v interface{}) (int, error) {
 	delay := retryBaseDelay
 	var lastErr error
 	for attempt := 1; attempt <= maxRequestAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		res, err := apiRequestPhase(phaseEnroll, p.client, nodeName, p.config.ChefVersion, method, url, body, v, nil, p.requests) //nolint:bodyclose
+		res, err := apiRequestPhase(phaseEnroll, client, nodeName, p.config.ChefVersion, method, url, body, v, nil, p.requests) //nolint:bodyclose
 		status := 0
 		if res != nil {
 			status = res.StatusCode
@@ -502,4 +565,84 @@ func specFromServerNode(config *Config, index int, n chef.Node) NodeSpec {
 	spec.Environment = n.Environment
 	spec.RunList = n.RunList
 	return spec
+}
+
+// reconcileClientKey makes the default key of an existing client equal to the
+// node's key (a client from an earlier precreate or a lost key directory holds
+// another one, and every request of the node would be rejected with 401).
+func (p *precreator) reconcileClientKey(ctx context.Context, name, publicKey string) error {
+	var cur struct {
+		PublicKey string `json:"public_key"`
+	}
+	status, err := p.call(ctx, name, "GET", "clients/"+name+"/keys/default", nil, &cur)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK || samePublicKey(cur.PublicKey, publicKey) {
+		return nil
+	}
+	_, err = p.call(ctx, name, "PUT", "clients/"+name+"/keys/default", map[string]interface{}{"name": "default", "public_key": publicKey}, nil)
+	return err
+}
+
+// samePublicKey compares two PEM public keys by content.
+func samePublicKey(a, b string) bool {
+	da, _ := pem.Decode([]byte(a))
+	db, _ := pem.Decode([]byte(b))
+	return da != nil && db != nil && bytes.Equal(da.Bytes, db.Bytes)
+}
+
+// nodeACLPerms are what a chef-client needs on its own node.
+var nodeACLPerms = []string{"read", "update"}
+
+// grantNodeAccess makes sure the node's own client may read and update a node
+// that already exists (for instance created by the admin in an earlier
+// precreate): the client is added to its read and update ACL, keeping what is
+// there. A node created by its own client (the normal per_node_keys path) has
+// the access from the start and never goes through here.
+func (p *precreator) grantNodeAccess(ctx context.Context, name string) error {
+	var acl map[string]map[string][]string
+	status, err := p.call(ctx, name, "GET", "nodes/"+name+"/_acl", nil, &acl)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("GET nodes/%s/_acl: HTTP %d", name, status)
+	}
+	for _, perm := range nodeACLPerms {
+		item := acl[perm]
+		if item == nil {
+			item = map[string][]string{}
+		}
+		if containsString(item["clients"], name) || containsString(item["actors"], name) {
+			continue
+		}
+		// Newer servers list users and clients separately, older ones only
+		// actors; send back the form the server gave.
+		update := map[string][]string{"groups": item["groups"]}
+		if _, split := item["clients"]; split || item["users"] != nil {
+			update["users"] = item["users"]
+			update["clients"] = append(append([]string{}, item["clients"]...), name)
+		} else {
+			update["actors"] = append(append([]string{}, item["actors"]...), name)
+		}
+		for k, v := range update {
+			if v == nil {
+				update[k] = []string{}
+			}
+		}
+		if _, err := p.call(ctx, name, "PUT", "nodes/"+name+"/_acl/"+perm, map[string]interface{}{perm: update}, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func containsString(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }

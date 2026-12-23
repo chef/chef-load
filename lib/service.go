@@ -118,9 +118,35 @@ func Start(config *Config) error {
 		return fmt.Errorf("num_nodes must be greater than 0")
 	}
 
+	if err := ValidatePerNodeKeys(config); err != nil {
+		return err
+	}
+
 	setupRequestLogger(config)
 
+	if config.PerNodeKeys {
+		// Make or check every initial node's key before any run starts.
+		// Pre-created nodes (and skip_client_creation) must already have
+		// theirs: the server knows only the public half.
+		names := make([]string, config.NumNodes)
+		for i := range names {
+			if specs != nil {
+				names[i] = specs[i].Name
+			} else {
+				names[i] = NodeName(config.NodeNamePrefix, i)
+			}
+		}
+		started := time.Now()
+		generated, err := prepareNodeKeys(config.NodeKeyDir, names, !config.SkipClientCreation)
+		if err != nil {
+			return err
+		}
+		log.WithFields(log.Fields{"node_key_dir": config.NodeKeyDir, "nodes": len(names), "generated": generated, "elapsed": time.Since(started).Round(time.Millisecond).String()}).Info("Node keys ready")
+	}
+
 	log.WithFields(log.Fields{
+		"per_node_keys":       config.PerNodeKeys,
+		"identity":            identityLabel(config, "<node_name>"),
 		"nodes":               config.NumNodes,
 		"actions":             config.NumActions,
 		"interval":            config.Interval,

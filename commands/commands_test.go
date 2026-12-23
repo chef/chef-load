@@ -174,3 +174,24 @@ func TestPrecreateRejectsBadConfig(t *testing.T) {
 	err := precreateCmd.RunE(precreateCmd, nil)
 	assert.ErrorContains(t, err, "chef_server_url or data_collector_url")
 }
+
+func TestConfigFromViper_PerNodeKeys(t *testing.T) {
+	dir := t.TempDir()
+	setViper(t, map[string]interface{}{
+		"chef_server_url": "https://chef.example.com/organizations/o", "client_name": "admin", "client_key": "/k.pem",
+		"node_name_prefix": "fleet", "per_node_keys": true, "node_key_dir": "",
+		"chef_server_creates_client_key": true,
+	})
+	cfgFile = filepath.Join(dir, "chef-load.toml")
+	cfg, err := configFromViper()
+	require.NoError(t, err)
+	assert.True(t, cfg.PerNodeKeys)
+	assert.Equal(t, filepath.Join(dir, "fleet-node-keys"), cfg.NodeKeyDir)
+	assert.False(t, cfg.ChefServerCreatesClientKey, "per_node_keys wins")
+
+	setViper(t, map[string]interface{}{"per_node_keys": false, "node_key_dir": ""})
+	cfg, err = configFromViper()
+	require.NoError(t, err)
+	assert.False(t, cfg.PerNodeKeys)
+	assert.Empty(t, cfg.NodeKeyDir)
+}
