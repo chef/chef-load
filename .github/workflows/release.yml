@@ -49,12 +49,27 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      # Linux, macOS (arm64) and Windows, amd64 and arm64 (see PLATFORMS in the Makefile).
+      # Built inline, not with `make dist`: the checkout is the release tag, and older
+      # tags (used to backfill assets) have no `dist` target. Keep the platform list
+      # in step with PLATFORMS in the Makefile.
       # lib/version.go holds the version without the leading "v" (tag v4.1.0 -> 4.1.0).
       - name: Build release binaries
         env:
           TAG: ${{ inputs.tag }}
-        run: make dist VERSION="${TAG#v}"
+        run: |
+          VERSION="${TAG#v}"
+          # The module path includes /v4; with any other path -X silently does nothing.
+          LDFLAGS="-X github.com/chef/chef-load/v4/lib.VERSION=${VERSION}"
+          for platform in linux/amd64 linux/arm64 darwin/arm64 windows/amd64 windows/arm64; do
+            os="${platform%/*}"
+            arch="${platform#*/}"
+            ext=""
+            if [[ "${os}" == "windows" ]]; then ext=".exe"; fi
+            out="dist/chef-load_${TAG}_${os}_${arch}"
+            mkdir -p "${out}"
+            echo "building ${out}"
+            CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -ldflags "${LDFLAGS}" -o "${out}/chef-load${ext}" ./
+          done
 
       # Fail the release if the version was not stamped into the binary.
       - name: Check the binary reports the release version
