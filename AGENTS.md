@@ -61,6 +61,9 @@ make bin                          # linux/amd64 binary into bin/ (GOOS/GOARCH ov
   backoff, treats 409 as success, retries 403 up to 3 times (an overloaded Chef Server returns transient 403s), and aborts after 100 consecutive node failures. The nodes file is appended and flushed
   incrementally; a partial trailing line is dropped and truncated on resume. A nodes file is bound to its prefix and server URL.
 - The default nodes-file location is next to the config file (`ResolveNodesFile`), or `$HOME` when there is no config file.
+- **`per_node_keys`** (default off, off = old behaviour): each node signs as itself with its own RSA key from `node_key_dir`
+  (`lib/node_keys.go`). The admin creates the client with `public_key`; the node's own client creates the node (ownership).
+  All per-node clients share one `http.Transport` (`getSharedAPIClient`, `lib/util.go`). Keys are never logged.
 - In `mixed` mode the first `policyfile_percentage` of node *indexes* use policyfiles.
 - `Start()` runs forever and exits through the signal goroutine's `os.Exit`; it only returns an error during setup.
 

@@ -29,7 +29,7 @@ var versionCmd = &cobra.Command{
 	Use:   "version",
 	Short: "Display the chef-load version",
 	Run: func(cmd *cobra.Command, args []string) {
-		fmt.Println("chef-load", chef_load.VERSION)
+		fmt.Println("chef-load", chef_load.EffectiveVersion())
 	},
 }
 

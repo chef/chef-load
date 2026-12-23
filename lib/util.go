@@ -35,6 +35,13 @@ import (
 
 func apiRequest(nodeClient chef.Client, nodeName, chefVersion, method, url string,
 	body, v interface{}, headers map[string]string, requests chan *request) (*http.Response, error) {
+	return apiRequestPhase(phaseRun, nodeClient, nodeName, chefVersion, method, url, body, v, headers, requests)
+}
+
+// apiRequestPhase is apiRequest with an explicit phase (phaseEnroll or
+// phaseRun), logged in the "phase" field.
+func apiRequestPhase(phase string, nodeClient chef.Client, nodeName, chefVersion, method, url string,
+	body, v interface{}, headers map[string]string, requests chan *request) (*http.Response, error) {
 
 	var bodyJSON io.Reader = nil
 	if body != nil {
@@ -47,7 +54,8 @@ func apiRequest(nodeClient chef.Client, nodeName, chefVersion, method, url strin
 
 	req, err := nodeClient.NewRequest(method, url, bodyJSON)
 	if err != nil {
-		log.WithFields(log.Fields{"error": err, "method": method, "url": url}).Error("Could not create API request")
+		logURL, _ := redactURL(url)
+		log.WithFields(log.Fields{"error": err, "method": method, "url": logURL}).Error("Could not create API request")
 		return nil, err
 	}
 	req.Header.Set("X-Ops-Server-Api-Version", "1")
@@ -64,19 +72,33 @@ func apiRequest(nodeClient chef.Client, nodeName, chefVersion, method, url strin
 		statusCode = res.StatusCode
 	}
 
+	logURL, _ := redactURL(req.URL.String())
 	requests <- &request{
 		Method:     req.Method,
-		Url:        req.URL.String(),
+		Url:        logURL,
 		StatusCode: statusCode,
 	}
 
-	logger.WithFields(log.Fields{
-		"node_name":            nodeName,
-		"method":               req.Method,
-		"url":                  req.URL.String(),
-		"status_code":          statusCode,
-		"request_time_seconds": float64(requestTime.Nanoseconds()/1e6) / 1000,
-	}).Info("API Request")
+	rec := requestRecord{
+		NodeName:      nodeName,
+		Method:        req.Method,
+		URL:           req.URL.String(), // redacted when the line is written
+		StatusCode:    statusCode,
+		Duration:      requestTime,
+		Phase:         phase,
+		RequestBytes:  max(req.ContentLength, 0),
+		ResponseBytes: -1,
+		Err:           err,
+		NoResponse:    res == nil,
+	}
+	if res != nil {
+		rec.ResponseBytes = res.ContentLength
+	}
+	if err != nil && (statusCode < 200 || statusCode > 299) {
+		// go-chef already read the error body of a non-2xx response.
+		rec.BodyExcerpt = errorBodyExcerpt(err)
+	}
+	logAPIRequest(rec)
 
 	if err != nil {
 		return res, err
@@ -107,6 +129,9 @@ func loadOhai(config *Config, nodeName string) map[string]interface{} {
 
 type apiClientKey struct {
 	name, keyPath, serverURL string
+	timeoutSeconds           int
+	// sharedTransport is set in per_node_keys mode, see getSharedAPIClient.
+	sharedTransport bool
 }
 
 var (
@@ -117,8 +142,29 @@ var (
 // getAPIClient returns a Chef API client for the given credentials. Clients are
 // cached so that every simulated chef-client run shares one HTTP transport (and
 // its pool of keep-alive connections) and the private key is only read once.
-func getAPIClient(clientName, privateKeyPath, chefServerURL string) (chef.Client, error) {
-	key := apiClientKey{clientName, privateKeyPath, chefServerURL}
+//
+// timeoutSeconds is the overall timeout of every request (0 = none).
+func getAPIClient(clientName, privateKeyPath, chefServerURL string, timeoutSeconds int) (chef.Client, error) {
+	return getAPIClientCached(clientName, privateKeyPath, chefServerURL, timeoutSeconds, false)
+}
+
+// getSharedAPIClient is getAPIClient for per_node_keys mode: the client (the
+// admin one that creates the node clients as well as every node's own client)
+// uses the one process-wide HTTP transport, so N identities share one
+// connection pool and TLS session cache instead of N. The cache key includes
+// the client name, which in this mode is the node name.
+func getSharedAPIClient(clientName, privateKeyPath, chefServerURL string, timeoutSeconds int) (chef.Client, error) {
+	return getAPIClientCached(clientName, privateKeyPath, chefServerURL, timeoutSeconds, true)
+}
+
+var (
+	sharedTransportOnce sync.Once
+	sharedTransport     *http.Transport
+)
+
+func getAPIClientCached(clientName, privateKeyPath, chefServerURL string, timeoutSeconds int, shared bool) (chef.Client, error) {
+	timeoutSeconds = max(timeoutSeconds, 0)
+	key := apiClientKey{clientName, privateKeyPath, chefServerURL, timeoutSeconds, shared}
 
 	apiClientsMu.Lock()
 	defer apiClientsMu.Unlock()
@@ -138,6 +184,7 @@ func getAPIClient(clientName, privateKeyPath, chefServerURL string) (chef.Client
 		Key:     privateKey,
 		BaseURL: chefServerURL,
 		SkipSSL: true,
+		Timeout: timeoutSeconds,
 	})
 	if err != nil {
 		return chef.Client{}, fmt.Errorf("could not create API client: %w", err)
@@ -149,6 +196,12 @@ func getAPIClient(clientName, privateKeyPath, chefServerURL string) (chef.Client
 		tr.MaxIdleConns = 1024
 		tr.MaxIdleConnsPerHost = 1024
 		tr.IdleConnTimeout = 90 * time.Second
+		if shared {
+			// The first client's transport (go-chef's settings plus the
+			// limits above) becomes the one every shared client uses.
+			sharedTransportOnce.Do(func() { sharedTransport = tr })
+			client.Client = &http.Client{Transport: sharedTransport, Timeout: client.Client.Timeout}
+		}
 	}
 
 	apiClients[key] = client

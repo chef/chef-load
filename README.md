@@ -81,6 +81,16 @@ Every 15 seconds chef-load also writes a scheduler statistics line (`"msg":"Load
 | `slot_wait_seconds` | time the scheduler waited for a free node slot: every node's previous run was still in progress (slow server or network) |
 | `sleeps` / `sleep_requested_seconds` / `sleep_overshoot_seconds` / `sleep_overshoot_max_ms` | pacing sleeps, the time asked for and how much they overran: a large overrun means the load host is starved of CPU |
 | `period_seconds`, `num_nodes`, `target_per_min`, `stats_version` | period length, configuration, format version (1) |
+| `host`, `version` | host name and chef-load version (the VERSION constant plus `+<git sha>[-dirty]` for VCS builds, or the module pseudo-version when chef-load is a dependency; also on `Run ended` lines, not on request lines) |
+| `final` | `true` only on the line flushed for the partial period when chef-load receives SIGTERM/SIGINT |
+
+Each `"API Request"` line has `node_name`, `method`, `url`, `status_code` (999 = no response), `request_time_seconds` (full precision), `phase` (`enroll` for the requests that create a new node's client and node objects, otherwise `run`), `request_bytes`, `response_bytes` (-1 = unknown) and, for failures, `error` and `error_class` (`timeout`, `refused`, `tls`, `reset`, `dns`, `other`). Non-2xx responses add `response_body_excerpt` (at most 200 characters). Timestamps are RFC 3339 with nanoseconds. Data collector request lines have the same fields; the `x-data-collector-token` header value is logged as `REDACTED`. Query strings and fragments are removed from every logged URL, including URLs inside `error` text, because presigned download links (`X-Amz-Signature=...`) are bearer credentials; a request line whose URL lost a query string has `query_redacted` `true`. The request itself is sent unchanged.
+
+When a simulated chef-client run returns, a `"msg":"Run ended"` line reports `node_name`, `run_uuid`, `first_run`, `duration_seconds`, `requests`, `non_2xx`, `api_non_2xx`, `data_collector_non_2xx` and `outcome`. `api_non_2xx` counts Chef Server requests answered with a non-2xx status and `data_collector_non_2xx` the same for data collector requests; `non_2xx` is their sum. `outcome` is `success`, `failure` or `aborted`: it is `failure` only when `api_non_2xx` is above zero (the expected 404 for a node that does not exist yet is not counted), so data collector failures alone leave it `success`.
+
+`error_class` (`timeout`, `refused`, `tls`, `reset`, `dns` or `other`) is set on a request line only for transport errors, when no HTTP response was received. A non-2xx HTTP response has no `error_class`; read `status_code` and `response_body_excerpt` instead (`error` still carries the message).
+
+Every request to the Chef Server and the data collector has an overall timeout of `request_timeout_seconds` (default 60, `0` disables it); a request that exceeds it is logged with `status_code` 999 and `error_class` `timeout`. The "All clients busy" message is written to stdout with a timestamp and as a `warning`-level line to `log_file`.
 
 Lines with other `msg` values than `"API Request"` should be skipped by readers that count requests.
 
@@ -417,6 +427,60 @@ a header line followed by one line per node.
 
 When `start` uses a nodes file, `num_nodes` is taken from the file. The nodes are spread evenly across `interval` like
 any other `start` run.
+
+## Per-node client identity (`per_node_keys`)
+
+By default every simulated node signs its requests with the one `client_name`/`client_key`, so the Chef Server sees a
+single requestor. With `per_node_keys = true` each node authenticates as itself, like a real chef-client:
+
+* chef-load generates an RSA-2048 key per node on the load host (`crypto/rand`, a bounded number of workers) and stores
+  it as `<node_key_dir>/<node name>.pem`, mode 0600 (directory 0700). An existing key is reused, so reruns and
+  `precreate` followed by `start` work. A key file with the wrong mode or content is an error and is never overwritten.
+* The node's client is created with its `public_key` in the same `POST clients`, signed by `client_name`/`client_key`.
+* All other requests of the node (node, cookbooks, roles, environments, policies, bookshelf, reports, data collector
+  through the Chef API) are signed with the node's own name and key. The node object is created by the node's own client,
+  which makes it the owner, as for a real chef-client. If `precreate` finds a node that already exists (for example
+  created earlier by the admin), it adds the node's client to that node's read and update ACL, and replaces the client's
+  default key if the server holds a different one.
+* All identities share one HTTP transport (one connection pool and TLS session cache).
+
+| Setting | Flag | Default | Meaning |
+| --- | --- | --- | --- |
+| `per_node_keys` | `--per_node_keys` | false | Opt in. When false nothing changes. |
+| `node_key_dir` | `--node_key_dir` | `<node_name_prefix>-node-keys` next to the nodes file, else next to the config file (or in `$HOME`) | Where the keys live. Keep it between `precreate` and `start`. |
+
+It needs `chef_server_url`, `client_name` and `client_key`. With `skip_client_creation` or a nodes file, the keys must
+already exist (made by `precreate`). `per_node_keys` overrides `chef_server_creates_client_key` (a warning is logged).
+The `Run ended` and startup log lines carry `identity` (the name requests are signed with) and `per_node_keys`.
+The key directory holds private keys: protect it and delete it with the test.
+
+### Example: `precreate`, then `start`, with per-node keys
+
+Set `per_node_keys = true` in the config (or pass `--per_node_keys` to both commands) and keep `node_key_dir` the same
+for both. The default directory is derived from the nodes file, so with the default settings the two commands agree.
+
+```sh
+# 1. create the clients (with their public keys) and the nodes; the keys are written to <prefix>-node-keys/
+chef-load precreate --config chef-load.toml --num_nodes 1000 --per_node_keys
+
+# 2. run from those nodes: every request is signed by the node itself, no key is generated
+chef-load start --config chef-load.toml --use_precreated_nodes --interval 30 --per_node_keys
+
+# 3. when the test is over, delete the clients and nodes on the server, then the private keys on this host
+rm -r ./<node_name_prefix>-node-keys
+```
+
+What `precreate` does for each node:
+
+| Situation | Action |
+| --- | --- |
+| Node and client do not exist | Make (or reuse) the key. `client_name` creates the client with the public key. The node's own client creates the node, so it owns it. |
+| Client exists, holds another key | Replace its default key with this node's key, otherwise every request of the node is rejected with 401. |
+| Node exists, made by another identity | Add the node's client to the node's read and update ACL, keeping the existing entries. |
+
+`start` generates no keys when it runs from a nodes file: a node with no key file stops the run with an error, because the
+server only has the public half. If you lose the key directory, run `precreate` again: it makes new keys and replaces the
+default key of each existing client.
 
 ## Generation of nodes, actions and/or reports
 
