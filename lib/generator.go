@@ -112,7 +112,7 @@ func GenerateCCRs(config *Config, requests chan *request) (err error) {
 	}
 
 	if config.RunChefClient {
-		chefClient, err = getAPIClient(config.ClientName, config.ClientKey, config.ChefServerURL)
+		chefClient, err = getAPIClient(config)
 		if err != nil {
 			return err
 		}
@@ -394,11 +394,7 @@ func randomChefClientRun(config *Config, chefClient chef.Client, nodeName string
 	runList := parseRunList(node.RunList)
 
 	if config.RunChefClient {
-		clientBody := map[string]interface{}{
-			"admin":     false,
-			"name":      nodeName,
-			"validator": false,
-		}
+		clientBody := newClientBody(config, nodeName)
 		if config.ChefServerCreatesClientKey {
 			clientBody["create_key"] = config.ChefServerCreatesClientKey
 		}

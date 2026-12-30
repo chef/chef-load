@@ -18,10 +18,16 @@
 package chef_load
 
 import (
+	"bytes"
+	"context"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"regexp"
 	"sort"
@@ -33,25 +39,49 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+var jsonContentType = []string{"application/json"}
+
 func apiRequest(nodeClient chef.Client, nodeName, chefVersion, method, url string,
 	body, v interface{}, headers map[string]string, requests chan *request) (*http.Response, error) {
 
-	var bodyJSON io.Reader = nil
-	if body != nil {
-		var err error
-		bodyJSON, err = chef.JSONReader(body)
-		if err != nil {
-			log.WithField("error", err).Error("Could not convert data to JSON")
-		}
+	st, ok := nodeClient.Client.Transport.(*signingTransport)
+	if !ok {
+		return nil, errors.New("API client was not created by getAPIClient")
 	}
 
-	req, err := nodeClient.NewRequest(method, url, bodyJSON)
+	var bodyReader io.Reader
+	if body != nil {
+		bodyBytes, err := json.Marshal(body)
+		if err != nil {
+			log.WithField("error", err).Error("Could not convert data to JSON")
+			return nil, err
+		}
+		// A *bytes.Reader makes the body replayable (GetBody), which the signer
+		// uses to hash it without copying it.
+		bodyReader = bytes.NewReader(bodyBytes)
+	}
+
+	// Same URL resolution go-chef's NewRequest does.
+	relativeURL, err := neturl.Parse(url)
 	if err != nil {
 		log.WithFields(log.Fields{"error": err, "method": method, "url": url}).Error("Could not create API request")
 		return nil, err
 	}
-	req.Header.Set("X-Ops-Server-Api-Version", "1")
-	req.Header.Set("X-Chef-Version", chefVersion)
+	req, err := http.NewRequestWithContext(context.Background(), method, nodeClient.BaseURL.ResolveReference(relativeURL).String(), bodyReader)
+	if err != nil {
+		log.WithFields(log.Fields{"error": err, "method": method, "url": url}).Error("Could not create API request")
+		return nil, err
+	}
+	if bodyReader != nil {
+		req.Header["Content-Type"] = jsonContentType
+	}
+	// chef-client sends one X-Remote-Request-Id per run (chef/request_id.rb);
+	// apiRequest has no run context, so this is one per request.
+	req.Header["X-Remote-Request-Id"] = []string{newRequestID()}
+	if err := st.signer.sign(req, chefVersion); err != nil {
+		log.WithFields(log.Fields{"error": err, "method": method, "url": url}).Error("Could not sign API request")
+		return nil, err
+	}
 	for name, value := range headers {
 		req.Header.Set(name, value)
 	}
@@ -106,7 +136,8 @@ func loadOhai(config *Config, nodeName string) map[string]interface{} {
 }
 
 type apiClientKey struct {
-	name, keyPath, serverURL string
+	name, keyPath, serverURL, authVersion string
+	apiVersion                            int
 }
 
 var (
@@ -114,11 +145,13 @@ var (
 	apiClients   = map[apiClientKey]*chef.Client{}
 )
 
-// getAPIClient returns a Chef API client for the given credentials. Clients are
-// cached so that every simulated chef-client run shares one HTTP transport (and
-// its pool of keep-alive connections) and the private key is only read once.
-func getAPIClient(clientName, privateKeyPath, chefServerURL string) (chef.Client, error) {
-	key := apiClientKey{clientName, privateKeyPath, chefServerURL}
+// getAPIClient returns a Chef API client for the configured credentials. Clients
+// are cached so that every simulated chef-client run shares one HTTP transport
+// (and its pool of keep-alive connections) and the private key is only read and
+// parsed once. Requests are signed by the client's signingTransport.signer
+// (see signer.go), not by go-chef.
+func getAPIClient(config *Config) (chef.Client, error) {
+	key := apiClientKey{config.ClientName, config.ClientKey, config.ChefServerURL, config.AuthProtocolVersion, config.ServerAPIVersion}
 
 	apiClientsMu.Lock()
 	defer apiClientsMu.Unlock()
@@ -126,41 +159,41 @@ func getAPIClient(clientName, privateKeyPath, chefServerURL string) (chef.Client
 		return *client, nil
 	}
 
-	privateKey, err := getPrivateKey(privateKeyPath)
+	pemBytes, err := os.ReadFile(config.ClientKey) //nolint:gosec
 	if err != nil {
-		return chef.Client{}, err
+		return chef.Client{}, fmt.Errorf("could not read private key %s: %w", config.ClientKey, err)
+	}
+	signer, err := newRequestSigner(pemBytes, config.ClientName, config.AuthProtocolVersion, config.ServerAPIVersion)
+	if err != nil {
+		return chef.Client{}, fmt.Errorf("could not create request signer: %w", err)
 	}
 
-	// SkipSSL is intentional: chef-load is routinely pointed at servers that
-	// use self-signed or private-CA certificates.
+	// InsecureSkipVerify is intentional: chef-load is routinely pointed at
+	// servers that use self-signed or private-CA certificates. The default of 2
+	// idle connections per host causes constant reconnects (and TLS handshakes)
+	// when thousands of runs share this transport.
+	tr := &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		DialContext:         (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout: 10 * time.Second,
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true}, //nolint:gosec
+		MaxIdleConns:        1024,
+		MaxIdleConnsPerHost: 1024,
+		IdleConnTimeout:     90 * time.Second,
+	}
 	client, err := chef.NewClient(&chef.Config{
-		Name:    clientName,
-		Key:     privateKey,
-		BaseURL: chefServerURL,
+		Name:    config.ClientName,
+		Key:     string(pemBytes),
+		BaseURL: config.ChefServerURL,
 		SkipSSL: true,
+		Client:  &http.Client{Transport: &signingTransport{Transport: tr, signer: signer}},
 	})
 	if err != nil {
 		return chef.Client{}, fmt.Errorf("could not create API client: %w", err)
 	}
 
-	// The default of 2 idle connections per host causes constant reconnects
-	// (and TLS handshakes) when thousands of runs share this transport.
-	if tr, ok := client.Client.Transport.(*http.Transport); ok {
-		tr.MaxIdleConns = 1024
-		tr.MaxIdleConnsPerHost = 1024
-		tr.IdleConnTimeout = 90 * time.Second
-	}
-
 	apiClients[key] = client
 	return *client, nil
-}
-
-func getPrivateKey(privateKeyPath string) (string, error) {
-	fileContent, err := os.ReadFile(privateKeyPath) //nolint:gosec
-	if err != nil {
-		return "", fmt.Errorf("could not read private key %s: %w", privateKeyPath, err)
-	}
-	return string(fileContent), nil
 }
 
 type jsonFileCacheEntry struct {
