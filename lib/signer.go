@@ -29,13 +29,14 @@ import (
 	"fmt"
 	"hash"
 	"io"
-	"math/rand/v2"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // This file implements Chef request signing ("mixlib-authentication") on our
@@ -375,29 +376,9 @@ type signingTransport struct {
 	signer *requestSigner
 }
 
-// newRequestID returns a random UUIDv4 for X-Remote-Request-Id without the
-// cost of crypto/rand.
+// newRequestID returns a random UUIDv4 for X-Remote-Request-Id. It uses
+// crypto/rand (via google/uuid); that costs about a microsecond, negligible
+// next to the RSA signature (~0.8 ms) on every request.
 func newRequestID() string {
-	hi, lo := rand.Uint64(), rand.Uint64() //nolint:gosec
-	hi = hi&^0xf000 | 0x4000
-	lo = lo&^(0xc000<<48) | 0x8000<<48
-	const hex = "0123456789abcdef"
-	var b [36]byte
-	put := func(off int, v uint64, nbytes int) {
-		for i := 0; i < nbytes; i++ {
-			by := byte((v >> (8 * (nbytes - 1 - i))) & 0xff)
-			b[off+2*i] = hex[by>>4]
-			b[off+2*i+1] = hex[by&15]
-		}
-	}
-	put(0, hi>>32, 4)
-	b[8] = '-'
-	put(9, hi>>16&0xffff, 2)
-	b[13] = '-'
-	put(14, hi&0xffff, 2)
-	b[18] = '-'
-	put(19, lo>>48, 2)
-	b[23] = '-'
-	put(24, lo&0xffffffffffff, 6)
-	return string(b[:])
+	return uuid.NewString()
 }
