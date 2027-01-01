@@ -133,6 +133,8 @@ If `compliance_status_json_file` is set, that file's content is used as the repo
 
 The client defined by "client_name" in the chef-load configuration file needs to be an admin user of the Chef Server organization.
 
+Requests are signed like Chef Infra Client 19 does by default: signing protocol `1.1` (`auth_protocol_version`, one of `1.0`, `1.1`, `1.3`) and `X-Ops-Server-API-Version: 2` (`server_api_version`, one of `0`, `1`, `2`). They carry the client's `chef_version` (default `19.4.46`) in `X-Chef-Version` and `User-Agent`. Both settings can also be set with `--auth_protocol_version` and `--server_api_version`. With API version 2 the Chef Server returns cookbook file lists only as `all_files`; chef-load handles both shapes. With API version 1 or 2 the client-create body no longer sends `admin`.
+
 ## Continuous load of nodes, actions and reports
 
 Run chef-load using only the configuration file.

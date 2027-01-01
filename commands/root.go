@@ -78,6 +78,8 @@ func init() {
 	rootCmd.PersistentFlags().Float64("compliance_phase_percentage", 1.0, "Fraction (0.0-1.0) of nodes that run the compliance phase when enable_compliance_phase is true")
 	rootCmd.PersistentFlags().String("nodes_file", "", "Nodes file written by 'chef-load precreate' (default <node_name_prefix>-nodes.jsonl next to the config file)")
 	rootCmd.PersistentFlags().Bool("use_precreated_nodes", false, "With 'start': run from the default nodes file created by 'chef-load precreate'")
+	rootCmd.PersistentFlags().String("auth_protocol_version", chef_load.DefaultAuthProtocolVersion, "Request signing protocol version: 1.0, 1.1 or 1.3")
+	rootCmd.PersistentFlags().Int("server_api_version", chef_load.DefaultServerAPIVersion, "X-Ops-Server-API-Version to send: 0, 1 or 2")
 	if err := viper.BindPFlags(rootCmd.PersistentFlags()); err != nil {
 		log.WithField("error", err).Fatal("Failed to bind root flags")
 	}
@@ -104,6 +106,10 @@ func initConfig() {
 func configFromViper() (*chef_load.Config, error) {
 	cfg := chef_load.Default()
 	if err := viper.Unmarshal(&cfg); err != nil {
+		return nil, err
+	}
+
+	if err := cfg.ValidateClientProtocol(); err != nil {
 		return nil, err
 	}
 

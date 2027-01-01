@@ -78,6 +78,8 @@ type Config struct {
 	DownloadCookbooksScaleFactor float64    `mapstructure:"download_cookbooks_scale_factor"`
 	APIGetRequests               []string   `mapstructure:"api_get_requests"`
 	ChefVersion                  string     `mapstructure:"chef_version"`
+	AuthProtocolVersion          string     `mapstructure:"auth_protocol_version"`
+	ServerAPIVersion             int        `mapstructure:"server_api_version"`
 	ChefServerCreatesClientKey   bool       `mapstructure:"chef_server_creates_client_key"`
 	NodeSaveFrequency            float64    `mapstructure:"node_save_frequency"`
 	RandomData                   bool       `mapstructure:"random_data"`
@@ -144,7 +146,9 @@ func Default() Config {
 		SleepDuration:                0,
 		DownloadCookbooks:            "never",
 		DownloadCookbooksScaleFactor: 1.0,
-		ChefVersion:                  "13.2.20",
+		ChefVersion:                  "19.4.46",
+		AuthProtocolVersion:          DefaultAuthProtocolVersion,
+		ServerAPIVersion:             DefaultServerAPIVersion,
 		NodeSaveFrequency:            1.0,
 		ChefServerCreatesClientKey:   false,
 		EnableReporting:              false,
@@ -302,14 +306,12 @@ func PrintSampleConfig() {
 #
 # download_cookbooks = "never"
 
-
 # What percent of required cookbooks will be downloaded on each run
 # For example if there are 10 cookbooks in the run list and scale factor is 0.1,
 # on average one cookbook will be downloaded per run. If download_cookbooks == "first",
 # then this is ignored and all cookbooks are downloaded.
 #
 # download_cookbooks_scale_factor = 1.0
-
 
 # api_get_requests is an optional list of API GET requests that are made during the chef-client run.
 # This is used to simulate the API requests that the cookbooks would make.
@@ -326,8 +328,16 @@ func PrintSampleConfig() {
 # api_get_requests = [ ]
 
 # chef_version sets the value of the X-Chef-Version HTTP header in API requests sent to the Chef Server.
-# This value represents the version of the Chef Client making the API requests. The default is "13.2.20"
-# chef_version = "13.2.20"
+# This value represents the version of the Chef Client making the API requests. The default is "19.4.46"
+# chef_version = "19.4.46"
+
+# auth_protocol_version is the Chef request signing protocol: "1.0", "1.1" or "1.3". Real chef-client
+# defaults to "1.1" (1.3 is only used with FIPS or ssh-agent signing). The default is "1.1"
+# auth_protocol_version = "1.1"
+
+# server_api_version sets the X-Ops-Server-API-Version HTTP header: 0, 1 or 2. Chef Infra Client 19 uses 2.
+# With 2 the Chef Server returns cookbook file lists only in "all_files". The default is 2
+# server_api_version = 2
 
 # Ever since Chef Client 12.x was released the default behavior has been for the Chef Client to create its
 # own client key locally and then upload the public side to the Chef Server when it creates the client object.

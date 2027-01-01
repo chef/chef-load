@@ -145,7 +145,7 @@ func ChefClientRun(config *Config, n runner, requests chan *request, done chan i
 
 	if config.RunChefClient {
 		var err error
-		nodeClient, err = getAPIClient(config.ClientName, config.ClientKey, config.ChefServerURL)
+		nodeClient, err = getAPIClient(config)
 		if err != nil {
 			log.WithFields(log.Fields{"node_name": nodeName, "error": err}).Error("Skipping chef-client run")
 			return
@@ -165,11 +165,7 @@ func ChefClientRun(config *Config, n runner, requests chan *request, done chan i
 	if config.RunChefClient {
 
 		if firstRun && !skipClientCreation {
-			clientBody := map[string]interface{}{
-				"admin":     false,
-				"name":      nodeName,
-				"validator": false,
-			}
+			clientBody := newClientBody(config, nodeName)
 			if config.ChefServerCreatesClientKey {
 				clientBody["create_key"] = config.ChefServerCreatesClientKey
 			}

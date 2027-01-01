@@ -44,6 +44,26 @@ type cookbook struct {
 	Resources    []cookbookFile `json:"resources"`
 	RootFiles    []cookbookFile `json:"root_files"`
 	Templates    []cookbookFile `json:"templates"`
+	// AllFiles is the only file list the server returns for API version >= 2
+	// (chef-server chef_cookbook_version.erl wants_all_files/1); API versions
+	// 0 and 1 return the segmented lists above instead.
+	AllFiles []cookbookFile `json:"all_files"`
+}
+
+// files returns every file of the cookbook version, from all_files when the
+// server sent it (API v2+) and from the segmented lists otherwise.
+func (ckbk cookbook) files() []cookbookFile {
+	if len(ckbk.AllFiles) > 0 {
+		return ckbk.AllFiles
+	}
+	var files []cookbookFile
+	for _, segment := range [][]cookbookFile{
+		ckbk.Attributes, ckbk.Definitions, ckbk.Files, ckbk.Libraries, ckbk.Recipes,
+		ckbk.Providers, ckbk.Resources, ckbk.RootFiles, ckbk.Templates,
+	} {
+		files = append(files, segment...)
+	}
+	return files
 }
 
 type cookbooks map[string]cookbook
@@ -57,20 +77,8 @@ func (ckbkFile cookbookFile) download(nodeClient *chef.Client, nodeName, chefVer
 }
 
 func (ckbk cookbook) download(nodeClient *chef.Client, nodeName, chefVersion string, fileDlProbability float64, requests chan *request) {
-	for _, property := range []interface{}{
-		ckbk.Attributes,
-		ckbk.Definitions,
-		ckbk.Files,
-		ckbk.Libraries,
-		ckbk.Recipes,
-		ckbk.Providers,
-		ckbk.Resources,
-		ckbk.RootFiles,
-		ckbk.Templates,
-	} {
-		for _, ckbkFile := range property.([]cookbookFile) {
-			ckbkFile.download(nodeClient, nodeName, chefVersion, fileDlProbability, requests)
-		}
+	for _, ckbkFile := range ckbk.files() {
+		ckbkFile.download(nodeClient, nodeName, chefVersion, fileDlProbability, requests)
 	}
 }
 

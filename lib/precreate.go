@@ -96,7 +96,7 @@ func Precreate(ctx context.Context, config *Config) (*PrecreateResult, error) {
 	}
 	setupRequestLogger(config)
 
-	client, err := getAPIClient(config.ClientName, config.ClientKey, config.ChefServerURL)
+	client, err := getAPIClient(config)
 	if err != nil {
 		return nil, err
 	}
@@ -318,7 +318,7 @@ func (p *precreator) precreateNode(ctx context.Context, index int) bool {
 		clientExists = status == http.StatusOK
 	}
 	if !clientExists {
-		body := map[string]interface{}{"admin": false, "name": name, "validator": false}
+		body := newClientBody(p.config, name)
 		if p.config.ChefServerCreatesClientKey {
 			body["create_key"] = true
 		}

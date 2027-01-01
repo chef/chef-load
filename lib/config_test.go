@@ -65,7 +65,7 @@ func TestDefault_LegacyDefaults(t *testing.T) {
 	assert.Equal(t, "_default", cfg.ChefEnvironment)
 	assert.Equal(t, "never", cfg.DownloadCookbooks)
 	assert.Equal(t, 1.0, cfg.DownloadCookbooksScaleFactor)
-	assert.Equal(t, "13.2.20", cfg.ChefVersion)
+	assert.Equal(t, "19.4.46", cfg.ChefVersion)
 	assert.False(t, cfg.RunChefClient)
 	assert.False(t, cfg.SkipClientCreation)
 	assert.Equal(t, 0.0, cfg.NodeReplacementRate)
