@@ -46,6 +46,9 @@ type runner struct {
 	Spec *NodeSpec
 	// Keys supplies the node's own signing key when per_node_keys is on.
 	Keys *nodeKeyStore
+	// Cookbooks is the node's cookbook cache (download_cookbooks = "first"),
+	// nil otherwise. A replaced node gets a new one; the old one is garbage.
+	Cookbooks *cookbookCache
 }
 
 type request struct {
@@ -173,9 +176,9 @@ func Start(config *Config) error {
 	var nodeNameIdx = 0
 	for i := 0; i < config.NumNodes; i++ {
 		if specs != nil {
-			nodes[i] = runner{NodeName: specs[i].Name, Spec: &specs[i], Keys: keys}
+			nodes[i] = runner{NodeName: specs[i].Name, Spec: &specs[i], Keys: keys, Cookbooks: newCookbookCache(config)}
 		} else {
-			nodes[i] = runner{NodeName: NodeName(config.NodeNamePrefix, nodeNameIdx), FirstRun: true}
+			nodes[i] = runner{NodeName: NodeName(config.NodeNamePrefix, nodeNameIdx), FirstRun: true, Cookbooks: newCookbookCache(config)}
 			nodeNameIdx++
 		}
 	}
@@ -187,16 +190,16 @@ func Start(config *Config) error {
 			livenessNames[i] = n.NodeName
 		}
 		go func() {
-			// TODO Check errors!
-			var (
-				dataCollectorClient, _ = NewDataCollectorClient(&DataCollectorConfig{
-					Token:   config.DataCollectorToken,
-					URL:     config.DataCollectorURL,
-					SkipSSL: true,
-				}, requests)
-
-				chefServerURL, _ = url.ParseRequestURI(config.ChefServerURL)
-			)
+			dataCollectorClient, err := getDataCollectorClient(config, requests)
+			if err != nil {
+				log.WithField("error", err).Error("Liveness agent disabled")
+				return
+			}
+			chefServerURL, err := url.ParseRequestURI(config.ChefServerURL)
+			if err != nil {
+				log.WithField("error", err).Error("Liveness agent disabled: invalid chef_server_url")
+				return
+			}
 
 			// Never stop sending liveness ping
 			for {
@@ -215,11 +218,11 @@ func Start(config *Config) error {
 	// The Actions goroutine
 	if config.DataCollectorURL != "" && config.NumActions > 0 {
 		go func() {
-			dataCollectorClient, _ := NewDataCollectorClient(&DataCollectorConfig{
-				Token:   config.DataCollectorToken,
-				URL:     config.DataCollectorURL,
-				SkipSSL: true,
-			}, requests)
+			dataCollectorClient, err := getDataCollectorClient(config, requests)
+			if err != nil {
+				log.WithField("error", err).Error("Actions disabled")
+				return
+			}
 
 			// Never stop sending actions
 			for {
@@ -262,7 +265,7 @@ func Start(config *Config) error {
 			timeout = false
 			stats.waitUntil(&waitStart, time.Now())
 			if !config.SkipClientCreation && rand.Float64() < config.NodeReplacementRate { //nolint:gosec
-				nodes[n] = runner{NodeName: NodeName(config.NodeNamePrefix, nodeNameIdx), FirstRun: true}
+				nodes[n] = runner{NodeName: NodeName(config.NodeNamePrefix, nodeNameIdx), FirstRun: true, Cookbooks: newCookbookCache(config)}
 				nodeNameIdx++
 			}
 			// confirming that throttle effect ensures we have a maximum of NumNodes concurrent CCRs happening

@@ -76,6 +76,8 @@ type Config struct {
 	SleepDuration                int        `mapstructure:"sleep_duration"`
 	DownloadCookbooks            string     `mapstructure:"download_cookbooks"`
 	DownloadCookbooksScaleFactor float64    `mapstructure:"download_cookbooks_scale_factor"`
+	DownloadThreads              int        `mapstructure:"download_threads"`
+	MaxConcurrentDownloads       int        `mapstructure:"max_concurrent_downloads"`
 	APIGetRequests               []string   `mapstructure:"api_get_requests"`
 	ChefVersion                  string     `mapstructure:"chef_version"`
 	AuthProtocolVersion          string     `mapstructure:"auth_protocol_version"`
@@ -150,6 +152,8 @@ func Default() Config {
 		SleepDuration:                0,
 		DownloadCookbooks:            "never",
 		DownloadCookbooksScaleFactor: 1.0,
+		DownloadThreads:              1,
+		MaxConcurrentDownloads:       0,
 		ChefVersion:                  "19.4.46",
 		AuthProtocolVersion:          DefaultAuthProtocolVersion,
 		ServerAPIVersion:             DefaultServerAPIVersion,
@@ -303,8 +307,17 @@ func PrintSampleConfig() {
 # will use this value to load the data from today to the provided day back.
 # days_back = 30
 
-# download_cookbooks controls which chef-client run downloads cookbook files.
-# Options are: "never", "first" (first chef-client run only), "always""
+# download_cookbooks controls which chef-client runs download cookbook files.
+# Options are: "never", "first", "always"
+#
+#   never   no run downloads files.
+#   first   like a real chef-client with a cookbook cache: a node downloads every file of a
+#           cookbook version the first time it runs it, and nothing on later runs while the
+#           version is unchanged. A new cookbook version is downloaded again. The cache is
+#           in memory (16 bytes per cookbook per node), lives as long as chef-load runs and is
+#           dropped with a node replaced by node_replacement_rate. It also applies to nodes
+#           of a nodes file, and to both legacy and policyfile nodes.
+#   always  every run downloads, as if the cache were always empty (stress mode).
 #
 # Downloading cookbooks can significantly increase the number of API requests that chef-load
 # makes depending on the run_list. If you aren't concerned with simulating the download of cookbook files
@@ -312,12 +325,24 @@ func PrintSampleConfig() {
 #
 # download_cookbooks = "never"
 
-# What percent of required cookbooks will be downloaded on each run
+# What percent of required cookbook files will be downloaded on each run
 # For example if there are 10 cookbooks in the run list and scale factor is 0.1,
-# on average one cookbook will be downloaded per run. If download_cookbooks == "first",
-# then this is ignored and all cookbooks are downloaded.
+# on average one tenth of the files will be downloaded per run. If download_cookbooks == "first",
+# then this is ignored and all files of a cookbook not yet synced are downloaded.
 #
 # download_cookbooks_scale_factor = 1.0
+
+# download_threads is how many cookbook files one run downloads at the same time.
+# chef-client downloads with 10 threads (cookbook_sync_threads); the default of 1
+# downloads one file after the other.
+#
+# download_threads = 1
+
+# max_concurrent_downloads caps cookbook file downloads in flight across all simulated
+# runs, so a large fleet cannot open an unbounded number of connections from the load
+# generator. 0 means no cap.
+#
+# max_concurrent_downloads = 0
 
 # api_get_requests is an optional list of API GET requests that are made during the chef-client run.
 # This is used to simulate the API requests that the cookbooks would make.

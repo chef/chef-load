@@ -68,6 +68,8 @@ func init() {
 	rootCmd.PersistentFlags().IntP("interval", "i", 30, "Interval between a node's chef-client runs, in minutes")
 	// TODO unless these apply globally (they don't yet) they should be added to the "start" command.
 	rootCmd.PersistentFlags().Float64P("download_cookbooks_scale_factor", "C", 1.0, "What probability (0.0 - 1.0) that any given cookbook will need to be downloaded")
+	rootCmd.PersistentFlags().Int("download_threads", 1, "Cookbook files one run downloads concurrently (chef-client uses 10)")
+	rootCmd.PersistentFlags().Int("max_concurrent_downloads", 0, "Cap on cookbook file downloads in flight across all runs (0 = unlimited)")
 	rootCmd.PersistentFlags().BoolP("skip_client_creation", "S", false, "Skips creation of client during each node's initial chef-client run")
 	rootCmd.PersistentFlags().Float64P("node_replacement_rate", "R", 0.0, "How frequently (0.0 - 1.0) are new nodes generated and old ones no longer run. Default 0.0")
 	rootCmd.PersistentFlags().StringP("load_mode", "m", "policyfile", "Load mode: 'legacy' (recipes/roles/environments), 'policyfile', or 'mixed'")

@@ -82,28 +82,21 @@ func policyRunListRecipes(policyRunList []string) []string {
 	return recipes
 }
 
-// resolveAndDownloadPolicyfileCookbooks fetches the cookbook artifact manifest for
-// each entry in the policy's cookbook_locks from the Chef Server's native
-// cookbook_artifacts endpoint:
+// fetchPolicyCookbooks fetches the cookbook artifact manifest of each entry in
+// the policy's cookbook_locks from the Chef Server's native cookbook_artifacts
+// endpoint (the policyfile counterpart of POST environments/<env>/cookbook_versions):
 //
 //	GET /organizations/<org>/cookbook_artifacts/<name>/<identifier>
 //
-// When doDownload is true, individual cookbook files are downloaded with the
-// given probability (0.0–1.0).
-func resolveAndDownloadPolicyfileCookbooks(
-	nodeClient *chef.Client,
-	nodeName, chefVersion string,
-	policy PolicyDocument,
-	doDownload bool,
-	downloadProbability float64,
-	requests chan *request,
-) {
+// The map is keyed by cookbook name; the lock identifier is the version.
+func fetchPolicyCookbooks(nodeClient *chef.Client, nodeName, chefVersion string, policy PolicyDocument, requests chan *request) (cookbooks, map[string]string) {
+	ckbks := make(cookbooks, len(policy.CookbookLocks))
+	ids := make(map[string]string, len(policy.CookbookLocks))
 	for name, lock := range policy.CookbookLocks {
 		var ckbk cookbook
 		url := "cookbook_artifacts/" + name + "/" + lock.Identifier
 		_, _ = apiRequest(*nodeClient, nodeName, chefVersion, "GET", url, nil, &ckbk, nil, requests) //nolint:bodyclose
-		if doDownload {
-			ckbk.download(nodeClient, nodeName, chefVersion, downloadProbability, requests)
-		}
+		ckbks[name], ids[name] = ckbk, lock.Identifier
 	}
+	return ckbks, ids
 }
