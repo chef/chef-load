@@ -133,10 +133,15 @@ func parsePrivateKey(pemBytes []byte) (*rsa.PrivateKey, error) {
 	if block == nil {
 		return nil, errors.New("no PEM data found in private key")
 	}
-	if k, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
+	return parseDERPrivateKey(block.Bytes)
+}
+
+// parseDERPrivateKey parses a PKCS#1 or PKCS#8 RSA private key.
+func parseDERPrivateKey(der []byte) (*rsa.PrivateKey, error) {
+	if k, err := x509.ParsePKCS1PrivateKey(der); err == nil {
 		return k, nil
 	}
-	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	parsed, err := x509.ParsePKCS8PrivateKey(der)
 	if err != nil {
 		return nil, fmt.Errorf("could not parse private key: %w", err)
 	}
@@ -154,6 +159,14 @@ func newRequestSigner(pemBytes []byte, userID, authVersion string, apiVersion in
 	}
 	key, err := parsePrivateKey(pemBytes)
 	if err != nil {
+		return nil, err
+	}
+	return newRequestSignerForKey(key, userID, authVersion, apiVersion)
+}
+
+func newRequestSignerForKey(key *rsa.PrivateKey, userID, authVersion string, apiVersion int) (*requestSigner, error) {
+	cfg := Config{AuthProtocolVersion: authVersion, ServerAPIVersion: apiVersion}
+	if err := cfg.ValidateClientProtocol(); err != nil {
 		return nil, err
 	}
 	s := &requestSigner{

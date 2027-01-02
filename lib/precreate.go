@@ -19,6 +19,8 @@ package chef_load
 
 import (
 	"context"
+	"crypto/rsa"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -82,6 +84,10 @@ type precreator struct {
 	policyMu sync.Mutex
 	policies map[string]*PolicyDocument // keyed by group/name; nil = lookup failed
 
+	keysOnce sync.Once // reads back keys of earlier runs (per_node_keys)
+	keys     *nodeKeyStore
+	keysErr  error
+
 	created, existed, failed atomic.Int64
 	consecutiveFailures      atomic.Int64
 }
@@ -120,6 +126,10 @@ func Precreate(ctx context.Context, config *Config) (*PrecreateResult, error) {
 			return nil, fmt.Errorf("%s was created for node_name_prefix %q but the prefix is %q; use a different nodes_file",
 				config.NodesFile, existing.Header.NodeNamePrefix, config.NodeNamePrefix)
 		}
+		if config.PerNodeKeys && existing.Header.Version < 2 {
+			return nil, fmt.Errorf("%s is a version %d nodes file that cannot hold keys; use a different nodes_file for per_node_keys",
+				config.NodesFile, existing.Header.Version)
+		}
 		if normalizeServerURL(existing.Header.ChefServerURL) != normalizeServerURL(config.ChefServerURL) {
 			return nil, fmt.Errorf("%s was created for %s but chef_server_url is %s; use a different nodes_file",
 				config.NodesFile, existing.Header.ChefServerURL, config.ChefServerURL)
@@ -128,7 +138,7 @@ func Precreate(ctx context.Context, config *Config) (*PrecreateResult, error) {
 		return nil, statErr
 	}
 
-	mw, err := openManifestWriter(config.NodesFile, header, existing)
+	mw, err := openManifestWriter(config.NodesFile, header, existing, config.PerNodeKeys || manifestHasKeys(existing))
 	if err != nil {
 		return nil, fmt.Errorf("cannot open nodes file %s: %w", config.NodesFile, err)
 	}
@@ -199,6 +209,8 @@ func validatePrecreateConfig(config *Config) error {
 		return errors.New("num_nodes must be greater than 0")
 	case config.NodesFile == "":
 		return errors.New("nodes_file must be set")
+	case config.PerNodeKeysCacheSize < 0:
+		return errors.New("per_node_keys_cache_size must be 0 or greater")
 	case config.PrecreateRate < 0:
 		return errors.New("rate must be 0 (unlimited) or greater")
 	case config.PrecreateConcurrency < 1:
@@ -308,6 +320,7 @@ func (p *precreator) precreateNode(ctx context.Context, index int) bool {
 	}
 
 	createdAny := false
+	newKey := false // a key was generated now and must be written to the nodes file
 
 	clientExists := false
 	if p.verify {
@@ -316,17 +329,33 @@ func (p *precreator) precreateNode(ctx context.Context, index int) bool {
 			return p.fail(name, "check client", err)
 		}
 		clientExists = status == http.StatusOK
+		if clientExists && p.config.PerNodeKeys && !spec.HasKey() {
+			warnUnknownKey(name)
+		}
 	}
 	if !clientExists {
 		body := newClientBody(p.config, name)
-		if p.config.ChefServerCreatesClientKey {
+		if p.config.ChefServerCreatesClientKey || p.config.PerNodeKeys {
 			body["create_key"] = true
 		}
-		status, err := p.call(ctx, name, "POST", "clients", body, nil)
+		var keyResp clientKeyResponse
+		status, err := p.call(ctx, name, "POST", "clients", body, &keyResp)
 		if err != nil {
 			return p.fail(name, "create client", err)
 		}
 		createdAny = createdAny || status != http.StatusConflict
+		switch {
+		case status == http.StatusConflict && p.config.PerNodeKeys && !spec.HasKey():
+			// The server holds a key we do not know. Never rotate it silently.
+			warnUnknownKey(name)
+		case status != http.StatusConflict && p.config.PerNodeKeys:
+			key, kerr := keyResp.encodedKey()
+			if kerr != nil {
+				return p.fail(name, "read the new client's key", kerr)
+			}
+			spec.PrivateKey = key
+			newKey = true
+		}
 	}
 
 	nodeExists := false
@@ -338,6 +367,14 @@ func (p *precreator) precreateNode(ctx context.Context, index int) bool {
 		}
 		if status == http.StatusOK {
 			nodeExists = true
+			if p.config.PerNodeKeys && spec.HasKey() {
+				if newKey {
+					log.WithField("node_name", name).Warn("Node already exists and was not created by its own client: the node's client may lack " +
+						"update permission on it. Delete the node and run precreate again")
+				} else {
+					log.WithField("node_name", name).Debug("Node already exists; assuming it was created by its own client")
+				}
+			}
 			if !inManifest {
 				// The server is the source of truth for a node we did not create.
 				spec = specFromServerNode(p.config, index, serverNode)
@@ -346,14 +383,31 @@ func (p *precreator) precreateNode(ctx context.Context, index int) bool {
 	}
 	if !nodeExists {
 		body := p.buildNode(ctx, spec)
-		status, err := p.call(ctx, name, "POST", "nodes", body, nil)
+		// With per-node keys the node is created by its own client, as a real
+		// first chef-client run does: that gives the client (not only the
+		// admins) update permission on it. An admin-created node would answer
+		// the client's own PUT with 403.
+		creator := p.client
+		if p.config.PerNodeKeys {
+			nc, ok, cerr := p.nodeClient(&spec)
+			switch {
+			case cerr != nil:
+				return p.fail(name, "prepare the node's own client", cerr)
+			case ok:
+				creator = nc
+			default:
+				log.WithField("node_name", name).Warn("No private key for this client: creating the node as the admin client; " +
+					"the node's own client may lack update permission on it")
+			}
+		}
+		status, err := p.callAs(ctx, creator, name, "POST", "nodes", body, nil)
 		if err != nil {
 			return p.fail(name, "create node", err)
 		}
 		createdAny = createdAny || status != http.StatusConflict
 	}
 
-	if !inManifest {
+	if !inManifest || newKey {
 		if err := p.mw.Append(spec); err != nil {
 			return p.fail(name, "write nodes file", err)
 		}
@@ -382,13 +436,18 @@ func (p *precreator) fail(name, what string, err error) bool {
 // transiently; 404 and 409 are returned as normal statuses; any other status
 // is an error.
 func (p *precreator) call(ctx context.Context, nodeName, method, url string, body, v interface{}) (int, error) {
+	return p.callAs(ctx, p.client, nodeName, method, url, body, v)
+}
+
+// callAs is call with an explicit client, used to sign as a node's own identity.
+func (p *precreator) callAs(ctx context.Context, client chef.Client, nodeName, method, url string, body, v interface{}) (int, error) {
 	delay := retryBaseDelay
 	var lastErr error
 	for attempt := 1; attempt <= maxRequestAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		res, err := apiRequest(p.client, nodeName, p.config.ChefVersion, method, url, body, v, nil, p.requests) //nolint:bodyclose
+		res, err := apiRequest(client, nodeName, p.config.ChefVersion, method, url, body, v, nil, p.requests) //nolint:bodyclose
 		status := 0
 		if res != nil {
 			status = res.StatusCode
@@ -502,4 +561,55 @@ func specFromServerNode(config *Config, index int, n chef.Node) NodeSpec {
 	spec.Environment = n.Environment
 	spec.RunList = n.RunList
 	return spec
+}
+
+// manifestHasKeys reports whether an existing nodes file already holds keys, so
+// that it stays private even when this run does not add any.
+func manifestHasKeys(m *Manifest) bool {
+	if m == nil {
+		return false
+	}
+	for _, n := range m.Nodes {
+		if n.HasKey() {
+			return true
+		}
+	}
+	return false
+}
+
+func warnUnknownKey(name string) {
+	log.WithField("node_name", name).Warn("Client already exists on the server and its private key is unknown; " +
+		"recorded without a key. Delete the client and run precreate again to get one")
+}
+
+// nodeClient returns a copy of the shared client that signs as spec's node,
+// reusing the shared transport. ok is false when the node has no key.
+func (p *precreator) nodeClient(spec *NodeSpec) (chef.Client, bool, error) {
+	var (
+		sg  *requestSigner
+		err error
+	)
+	switch {
+	case spec.PrivateKey != "": // generated by this run
+		var der []byte
+		if der, err = base64.StdEncoding.DecodeString(spec.PrivateKey); err == nil {
+			var key *rsa.PrivateKey
+			if key, err = parseDERPrivateKey(der); err == nil {
+				sg, err = newRequestSignerForKey(key, spec.Name, p.config.AuthProtocolVersion, p.config.ServerAPIVersion)
+			}
+		}
+	case spec.keyLen > 0: // recorded by an earlier run
+		p.keysOnce.Do(func() { p.keys, p.keysErr = openNodeKeyReader(p.config) })
+		if p.keysErr != nil {
+			return chef.Client{}, false, p.keysErr
+		}
+		sg, err = p.keys.load(spec)
+	default:
+		return chef.Client{}, false, nil
+	}
+	if err != nil {
+		return chef.Client{}, false, errors.New("invalid private key for the node") // never echo key material
+	}
+	c, err := clientWithSigner(p.client, sg)
+	return c, err == nil, err
 }

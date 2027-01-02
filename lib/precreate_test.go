@@ -18,16 +18,19 @@
 package chef_load
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -57,14 +60,33 @@ type fakeChefServer struct {
 	clientPosts   atomic.Int64
 	forbiddenSeen atomic.Int64
 	policy        map[string]interface{}
+
+	// Per-node key support: create_key makes the fake generate a key pair and
+	// return the private key. Requests signed by a user listed in clientKeys
+	// are verified with that client's public key (independent verifier in
+	// signer_test.go); with requireClientSigs any other user gets 401.
+	t                 *testing.T
+	clientKeys        map[string]*rsa.PublicKey
+	requireClientSigs bool
+	seen              map[string]int // "user METHOD path" -> count
+	// ACL model: only the identity that created a node may update it, except
+	// that admin (any user not in clientKeys) always can. A node's own client
+	// gets 403 on PUT unless it created the node itself.
+	nodeCreator map[string]string // node name -> creating user
+	putStatus   map[string]int    // node name -> last PUT status
 }
 
 func newFakeChefServer(t *testing.T) *fakeChefServer {
 	t.Helper()
 	f := &fakeChefServer{
-		clients:    map[string]bool{},
-		nodes:      map[string]map[string]interface{}{},
-		failStatus: http.StatusServiceUnavailable,
+		t:           t,
+		clientKeys:  map[string]*rsa.PublicKey{},
+		seen:        map[string]int{},
+		nodeCreator: map[string]string{},
+		putStatus:   map[string]int{},
+		clients:     map[string]bool{},
+		nodes:       map[string]map[string]interface{}{},
+		failStatus:  http.StatusServiceUnavailable,
 		policy: map[string]interface{}{
 			"revision_id": "rev123",
 			"name":        "base",
@@ -80,6 +102,18 @@ func (f *fakeChefServer) handle(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
+
+	raw, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	user := r.Header.Get("X-Ops-Userid")
+	f.seen[user+" "+r.Method+" "+strings.TrimPrefix(r.URL.Path, "/organizations/test/")]++
+	if pub, ok := f.clientKeys[user]; ok {
+		apiV, _ := strconv.Atoi(r.Header.Get("X-Ops-Server-Api-Version"))
+		verifyRequest(f.t, pub, r, string(raw), "1.1", apiV)
+	} else if f.requireClientSigs {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
 
 	if f.failAlways {
 		w.WriteHeader(f.failStatus)
@@ -109,8 +143,23 @@ func (f *fakeChefServer) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		f.clients[name] = true
 		f.posts.Add(1)
+		resp := map[string]interface{}{"uri": "x"}
+		if body["create_key"] == true {
+			key, err := rsa.GenerateKey(rand.Reader, 2048)
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			f.clientKeys[name] = &key.PublicKey
+			priv := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+			if r.Header.Get("X-Ops-Server-Api-Version") == "0" {
+				resp["private_key"] = priv
+			} else {
+				resp["chef_key"] = map[string]interface{}{"name": "default", "private_key": priv}
+			}
+		}
 		w.WriteHeader(http.StatusCreated)
-		w.Write([]byte(`{"uri":"x"}`))
+		json.NewEncoder(w).Encode(resp)
 	case r.Method == "GET" && strings.HasPrefix(path, "clients/"):
 		if !f.clients[strings.TrimPrefix(path, "clients/")] {
 			w.WriteHeader(http.StatusNotFound)
@@ -131,9 +180,19 @@ func (f *fakeChefServer) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.nodes[name] = body
+		f.nodeCreator[name] = user
 		f.posts.Add(1)
 		w.WriteHeader(http.StatusCreated)
 		w.Write([]byte(`{"uri":"x"}`))
+	case r.Method == "PUT" && strings.HasPrefix(path, "nodes/"):
+		name := strings.TrimPrefix(path, "nodes/")
+		status := http.StatusOK
+		if _, isClient := f.clientKeys[user]; isClient && f.nodeCreator[name] != user {
+			status = http.StatusForbidden
+		}
+		f.putStatus[name] = status
+		w.WriteHeader(status)
+		w.Write([]byte(`{}`))
 	case r.Method == "GET" && strings.HasPrefix(path, "nodes/"):
 		n, ok := f.nodes[strings.TrimPrefix(path, "nodes/")]
 		if !ok {

@@ -378,6 +378,29 @@ group (or run list and environment), and random tags. The policy or run list cho
 and reused on every later run, so a node keeps its identity. The same `load_mode`, `policy_name`/`policyfiles`,
 `policy_group`, `run_list`/`run_lists`, `chef_environment` and `policyfile_percentage` settings apply as for `start`.
 
+### Per-node client keys
+
+By default every simulated run signs with the shared `client_name` / `client_key`. With `per_node_keys = true`
+(`--per_node_keys`, off by default) each precreated node signs with its own client key and
+`X-Ops-UserId` is the node name, like a real chef-client.
+
+- With `per_node_keys`, `precreate` creates each client as the admin, then creates the **node signed with that node's
+  own key** (`X-Ops-UserId` = node name), as a real first chef-client run does. Only then does the node's client get
+  update permission on it; a node created by the admin answers the client's PUT with 403. A node that already exists
+  when `precreate` creates its client was not created that way: chef-load warns, and you must delete that node (and
+  client) and precreate again. chef-load does not touch ACLs.
+- `chef-load precreate` asks the Chef Server to generate each client's key (`create_key`, whatever
+  `chef_server_creates_client_key` says) and stores it in the nodes file as `private_key` (base64 of the DER, about
+  1.6 KB per node; 100,000 nodes is about 165 MB). The nodes file is version 2; version 1 files are still read.
+- **The nodes file now holds private keys.** It is created with mode 0600. Treat it as a secret and never commit it.
+- A client that already exists on the server has a key chef-load does not know. chef-load never rotates it: the node is
+  recorded without a key and a warning is logged. `chef-load start` then refuses to run and lists the affected nodes.
+  Delete those clients (`knife client delete`) and run `precreate` again, or use a new `node_name_prefix`.
+- `start` requires a nodes file. It reads a node's key from the file when its run starts and keeps only the
+  `per_node_keys_cache_size` (default 1024) most recently used parsed keys, so memory does not grow with `num_nodes`
+  (20,000 nodes: about 3 MB of heap plus about 5 KB per cached key).
+- Running `precreate` with `per_node_keys = false` against a file that has keys leaves the keys alone.
+
 ### Pacing
 
 `precreate` will not overwhelm the server:

@@ -36,7 +36,10 @@ import (
 
 const (
 	// ManifestVersion is the version of the nodes file (manifest) format.
-	ManifestVersion = 1
+	// Version 2 added the optional per-node private_key; version 1 files
+	// (no keys) are still read.
+	ManifestVersion    = 2
+	minManifestVersion = 1
 
 	recordTypeHeader = "header"
 	recordTypeNode   = "node"
@@ -66,6 +69,20 @@ type NodeSpec struct {
 	PolicyGroup string   `json:"policy_group,omitempty"`
 	RunList     []string `json:"run_list,omitempty"`
 	Environment string   `json:"environment,omitempty"`
+	// PrivateKey is the node's client key, base64 of the PKCS#1 or PKCS#8
+	// DER. It is only set while writing a record: ReadManifest never keeps
+	// it in memory (see keyAt/keyLen) so 100k nodes do not cost 160 MB.
+	PrivateKey string `json:"private_key,omitempty"`
+
+	// keyAt and keyLen locate this node's record (with its key) in the nodes
+	// file. keyLen is 0 when the node has no key.
+	keyAt  int64
+	keyLen int
+}
+
+// HasKey reports whether the nodes file holds a private key for the node.
+func (n NodeSpec) HasKey() bool {
+	return n.keyLen > 0 || n.PrivateKey != ""
 }
 
 // UsesPolicyfile reports whether the node follows the policyfile API flow.
@@ -172,7 +189,7 @@ func ReadManifest(path string) (*Manifest, error) {
 	defer f.Close()
 
 	m := &Manifest{}
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	reader := bufio.NewReaderSize(f, 1<<20)
 	var offset int64
 	lineNo := 0
@@ -189,7 +206,8 @@ func ReadManifest(path string) (*Manifest, error) {
 			break
 		}
 		lineNo++
-		offset += int64(len(line))
+		lineStart, rawLen := offset, len(line)
+		offset += int64(rawLen)
 		line = bytes.TrimSpace(line)
 		if len(line) == 0 {
 			continue
@@ -221,9 +239,17 @@ func ReadManifest(path string) (*Manifest, error) {
 			if spec.Name == "" {
 				return nil, fmt.Errorf("%s line %d: node record has no name", path, lineNo)
 			}
-			if !seen[spec.Name] {
-				seen[spec.Name] = true
+			if spec.PrivateKey != "" {
+				spec.PrivateKey, spec.keyAt, spec.keyLen = "", lineStart, rawLen
+			}
+			// The first record of a node wins, except that a later record with
+			// a key replaces one without (a client that was deleted and
+			// re-created by precreate).
+			if i, dup := seen[spec.Name]; !dup {
+				seen[spec.Name] = len(m.Nodes)
 				m.Nodes = append(m.Nodes, spec)
+			} else if spec.keyLen > 0 {
+				m.Nodes[i] = spec
 			}
 		default:
 			return nil, fmt.Errorf("%s line %d: unknown record type %q", path, lineNo, probe.Type)
@@ -234,8 +260,8 @@ func ReadManifest(path string) (*Manifest, error) {
 	if !haveHeader {
 		return nil, fmt.Errorf("%s: missing header line", path)
 	}
-	if m.Header.Version != ManifestVersion {
-		return nil, fmt.Errorf("%s: unsupported manifest version %d (expected %d)", path, m.Header.Version, ManifestVersion)
+	if m.Header.Version < minManifestVersion || m.Header.Version > ManifestVersion {
+		return nil, fmt.Errorf("%s: unsupported manifest version %d (supported: %d to %d)", path, m.Header.Version, minManifestVersion, ManifestVersion)
 	}
 	sort.SliceStable(m.Nodes, func(i, j int) bool { return m.Nodes[i].Index < m.Nodes[j].Index })
 	return m, nil
@@ -257,13 +283,21 @@ type manifestWriter struct {
 // openManifestWriter opens path for appending. When the file does not exist (or
 // is empty) the header is written first. When m is non-nil the file is first
 // truncated to m.validSize to drop a partial trailing line.
-func openManifestWriter(path string, header ManifestHeader, m *Manifest) (*manifestWriter, error) {
+// When private is true the file holds private keys and is restricted to its
+// owner (mode 0600, also applied to an existing file).
+func openManifestWriter(path string, header ManifestHeader, m *Manifest, private bool) (*manifestWriter, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec
 		return nil, err
 	}
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644) //nolint:gosec
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, fileMode(private)) //nolint:gosec
 	if err != nil {
 		return nil, err
+	}
+	if private {
+		if err := f.Chmod(0o600); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
 	}
 	if m != nil {
 		if err := f.Truncate(m.validSize); err != nil {
@@ -346,4 +380,12 @@ func (mw *manifestWriter) Close() error {
 // normalizeServerURL makes chef_server_url values comparable.
 func normalizeServerURL(u string) string {
 	return strings.TrimRight(strings.TrimSpace(u), "/")
+}
+
+// fileMode is the mode a new nodes file is created with.
+func fileMode(private bool) os.FileMode {
+	if private {
+		return 0o600
+	}
+	return 0o644
 }
