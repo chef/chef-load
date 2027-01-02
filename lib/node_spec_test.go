@@ -89,7 +89,7 @@ func TestNewNodeSpec_MixedModeFraction(t *testing.T) {
 
 func TestManifest_RoundTripAndDeduplicate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "m.jsonl")
-	mw, err := openManifestWriter(path, ManifestHeader{NodeNamePrefix: "p", NumNodes: 3, CreatedAt: time.Now()}, nil)
+	mw, err := openManifestWriter(path, ManifestHeader{NodeNamePrefix: "p", NumNodes: 3, CreatedAt: time.Now()}, nil, false)
 	require.NoError(t, err)
 	require.NoError(t, mw.Append(NodeSpec{Name: "p-1", Index: 1, Mode: NodeModeLegacy}))
 	require.NoError(t, mw.Append(NodeSpec{Name: "p-0", Index: 0, Mode: NodeModePolicyfile, PolicyName: "x", PolicyGroup: "g"}))
@@ -105,7 +105,7 @@ func TestManifest_RoundTripAndDeduplicate(t *testing.T) {
 
 func TestManifest_PartialTrailingLineIsDroppedAndTruncated(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "m.jsonl")
-	mw, err := openManifestWriter(path, ManifestHeader{NodeNamePrefix: "p"}, nil)
+	mw, err := openManifestWriter(path, ManifestHeader{NodeNamePrefix: "p"}, nil, false)
 	require.NoError(t, err)
 	require.NoError(t, mw.Append(NodeSpec{Name: "p-0", Index: 0, Mode: NodeModeLegacy}))
 	require.NoError(t, mw.Close())
@@ -120,7 +120,7 @@ func TestManifest_PartialTrailingLineIsDroppedAndTruncated(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, m.Nodes, 1)
 
-	mw, err = openManifestWriter(path, ManifestHeader{}, m)
+	mw, err = openManifestWriter(path, ManifestHeader{}, m, false)
 	require.NoError(t, err)
 	require.NoError(t, mw.Append(NodeSpec{Name: "p-1", Index: 1, Mode: NodeModeLegacy}))
 	require.NoError(t, mw.Close())
@@ -179,7 +179,7 @@ func TestStart_RejectsMissingOrEmptyNodesFile(t *testing.T) {
 	assert.ErrorContains(t, Start(&cfg), "cannot load nodes file")
 
 	path := filepath.Join(t.TempDir(), "empty.jsonl")
-	mw, err := openManifestWriter(path, ManifestHeader{NodeNamePrefix: "p"}, nil)
+	mw, err := openManifestWriter(path, ManifestHeader{NodeNamePrefix: "p"}, nil, false)
 	require.NoError(t, err)
 	require.NoError(t, mw.Close())
 	cfg.NodesFile = path

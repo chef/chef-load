@@ -101,6 +101,10 @@ type Config struct {
 	PrecreateConcurrency int     `mapstructure:"precreate_concurrency"`
 	PrecreateVerify      bool    `mapstructure:"precreate_verify"`
 
+	// Per-node client keys: see the sample config below.
+	PerNodeKeys          bool `mapstructure:"per_node_keys"`
+	PerNodeKeysCacheSize int  `mapstructure:"per_node_keys_cache_size"`
+
 	// Policyfile simulation settings.
 	// LoadMode controls which API flow nodes simulate:
 	//   "legacy"     – traditional run-list/roles/environments (original behavior)
@@ -168,6 +172,8 @@ func Default() Config {
 		PrecreateRate:                100,
 		PrecreateConcurrency:         50,
 		PrecreateVerify:              true,
+		PerNodeKeys:                  false,
+		PerNodeKeysCacheSize:         DefaultPerNodeKeysCacheSize,
 		EnableCompliancePhase:        false,
 		CompliancePhasePercentage:    1.0,
 		Matrix: &Matrix{
@@ -381,6 +387,21 @@ func PrintSampleConfig() {
 # When true, "chef-load precreate" checks the server (GET) for each client and node first and
 # only creates what is missing. Set to false to skip the checks on a new, empty organization.
 # precreate_verify = true
+
+# When true, every precreated node signs its requests with its own client key (and
+# X-Ops-UserId = the node name) instead of client_name/client_key. "chef-load precreate" then
+# asks the Chef Server to generate each client's key (create_key, whatever
+# chef_server_creates_client_key says) and stores the private key in the nodes file, about
+# 1.6 KB per node. THE NODES FILE THEN HOLDS PRIVATE KEYS (it is written with mode 0600): treat it
+# as a secret and never commit it. "chef-load start" requires a nodes file and stops when a node
+# has no key (for example its client already existed on the server: delete that client and run
+# precreate again). Off by default; has no effect on "generate".
+# per_node_keys = false
+
+# Number of parsed node keys "chef-load start" keeps in memory when per_node_keys is true
+# (least recently used are dropped and re-read from the nodes file on demand). Each parsed
+# key costs a few KB, so the default of 1024 keeps memory small even for 100,000 nodes.
+# per_node_keys_cache_size = 1024
 
 # load_mode controls which chef-client API flow is simulated for each node.
 # Options are:

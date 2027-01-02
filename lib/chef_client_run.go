@@ -150,6 +150,13 @@ func ChefClientRun(config *Config, n runner, requests chan *request, done chan i
 			log.WithFields(log.Fields{"node_name": nodeName, "error": err}).Error("Skipping chef-client run")
 			return
 		}
+		if n.Keys != nil && n.Spec != nil {
+			// Sign every request of this run as the node itself.
+			if nodeClient, err = n.Keys.clientFor(nodeClient, n.Spec); err != nil {
+				log.WithFields(log.Fields{"node_name": nodeName, "error": err}).Error("Skipping chef-client run")
+				return
+			}
+		}
 	}
 
 	if config.ConvergeStatusJSONFile != "" {

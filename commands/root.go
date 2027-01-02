@@ -80,6 +80,8 @@ func init() {
 	rootCmd.PersistentFlags().Bool("use_precreated_nodes", false, "With 'start': run from the default nodes file created by 'chef-load precreate'")
 	rootCmd.PersistentFlags().String("auth_protocol_version", chef_load.DefaultAuthProtocolVersion, "Request signing protocol version: 1.0, 1.1 or 1.3")
 	rootCmd.PersistentFlags().Int("server_api_version", chef_load.DefaultServerAPIVersion, "X-Ops-Server-API-Version to send: 0, 1 or 2")
+	rootCmd.PersistentFlags().Bool("per_node_keys", false, "Precreated nodes sign with their own client key, stored in the nodes file (which then holds private keys)")
+	rootCmd.PersistentFlags().Int("per_node_keys_cache_size", chef_load.DefaultPerNodeKeysCacheSize, "With per_node_keys: number of parsed node keys 'start' keeps in memory")
 	if err := viper.BindPFlags(rootCmd.PersistentFlags()); err != nil {
 		log.WithField("error", err).Fatal("Failed to bind root flags")
 	}

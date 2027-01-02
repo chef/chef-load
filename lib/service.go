@@ -18,6 +18,7 @@
 package chef_load
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/rand"
@@ -43,6 +44,8 @@ type runner struct {
 	FirstRun bool
 	// Spec is set for pre-created nodes and fixes the node's identity.
 	Spec *NodeSpec
+	// Keys supplies the node's own signing key when per_node_keys is on.
+	Keys *nodeKeyStore
 }
 
 type request struct {
@@ -74,14 +77,20 @@ func setupRequestLogger(config *Config) {
 // Start runs the continuous load until it is interrupted. When
 // config.NodesFile is set the nodes are taken from that pre-created nodes file.
 func Start(config *Config) error {
+	if err := validatePerNodeKeysForStart(config); err != nil {
+		return err
+	}
 	var (
 		requestAggregator = make(amountOfRequests)
 		requests          = make(chan *request)
 		specs             []NodeSpec
+		keys              *nodeKeyStore
+		err               error
 	)
 
 	if config.NodesFile != "" {
-		manifest, err := ReadManifest(config.NodesFile)
+		var manifest *Manifest
+		manifest, err = ReadManifest(config.NodesFile)
 		if err != nil {
 			return fmt.Errorf("cannot load nodes file: %w", err)
 		}
@@ -95,6 +104,11 @@ func Start(config *Config) error {
 			}).Warn("The nodes file was created for a different chef_server_url")
 		}
 		specs = manifest.Nodes
+		if config.PerNodeKeys {
+			if keys, err = openNodeKeyStore(config, specs); err != nil {
+				return err
+			}
+		}
 		config.NumNodes = len(specs)
 		config.NodeReplacementRate = 0
 		config.SkipClientCreation = true
@@ -159,7 +173,7 @@ func Start(config *Config) error {
 	var nodeNameIdx = 0
 	for i := 0; i < config.NumNodes; i++ {
 		if specs != nil {
-			nodes[i] = runner{NodeName: specs[i].Name, Spec: &specs[i]}
+			nodes[i] = runner{NodeName: specs[i].Name, Spec: &specs[i], Keys: keys}
 		} else {
 			nodes[i] = runner{NodeName: NodeName(config.NodeNamePrefix, nodeNameIdx), FirstRun: true}
 			nodeNameIdx++
@@ -272,4 +286,18 @@ func Start(config *Config) error {
 			timeout = true
 		}
 	}
+}
+
+// validatePerNodeKeysForStart checks the settings per_node_keys depends on.
+func validatePerNodeKeysForStart(config *Config) error {
+	if !config.PerNodeKeys {
+		return nil
+	}
+	switch {
+	case config.NodesFile == "":
+		return errors.New("per_node_keys requires a nodes file created by `chef-load precreate --per_node_keys`: set nodes_file or use_precreated_nodes")
+	case !config.RunChefClient:
+		return errors.New("per_node_keys requires chef_server_url")
+	}
+	return nil
 }
