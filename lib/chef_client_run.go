@@ -254,20 +254,22 @@ func ChefClientRun(config *Config, n runner, requests chan *request, done chan i
 		}
 	}
 
-	// TODO: Check all the errors!
-	dataCollectorClient, _ := NewDataCollectorClient(&DataCollectorConfig{
-		Token:   config.DataCollectorToken,
-		URL:     config.DataCollectorURL,
-		SkipSSL: true,
-	}, requests)
-	//if err != nil {
-	//return errors.New(fmt.Sprintf("Error creating DataCollectorClient: %+v \n", err))
-	//}
+	// One Automate client (and HTTP transport) is shared by every run.
+	var dataCollectorClient *DataCollectorClient
+	if config.DataCollectorURL != "" {
+		var err error
+		if dataCollectorClient, err = getDataCollectorClient(config, requests); err != nil {
+			log.WithFields(log.Fields{"node_name": nodeName, "error": err}).Error("Skipping data-collector messages")
+		}
+	}
+	sendToAutomate := config.DataCollectorURL != "" && dataCollectorClient != nil
 
 	// Notify Data Collector of run start
 	runStartBody := dataCollectorRunStart(config, nodeName, "", orgName, runUUID, nodeUUID, startTime)
 	if config.DataCollectorURL != "" {
-		_, _ = chefAutomateSendMessage(dataCollectorClient, nodeName, runStartBody)
+		if sendToAutomate {
+			_, _ = chefAutomateSendMessage(dataCollectorClient, nodeName, runStartBody)
+		}
 	} else {
 		res, err := apiRequest(nodeClient, nodeName, config.ChefVersion, "POST", "data-collector", runStartBody, nil, nil, requests) //nolint:bodyclose
 		if err != nil {
@@ -279,31 +281,29 @@ func ChefClientRun(config *Config, n runner, requests chan *request, done chan i
 		}
 	}
 
-	var dlCookbookFileChance = config.DownloadCookbooksScaleFactor
-	var doDownload = false
-	if config.DownloadCookbooks == "first" && firstRun {
-		doDownload = true
-		dlCookbookFileChance = 1.0
-	}
-
 	if config.RunChefClient {
+		var ckbks cookbooks
+		var idOf func(string, cookbook) string
 		if usePolicyfile {
 			// --- Policyfile cookbook resolution ---
 			// Fetch each cookbook artifact manifest from cookbook_artifacts/<name>/<identifier>.
 			// This replaces the POST environments/<env>/cookbook_versions call used by the
-			// traditional flow.  File downloads are gated by the same download_cookbooks
-			// and download_cookbooks_scale_factor settings as the traditional path.
-			resolveAndDownloadPolicyfileCookbooks(
-				&nodeClient, nodeName, config.ChefVersion,
-				policy, doDownload, dlCookbookFileChance, requests)
+			// traditional flow.
+			var ids map[string]string
+			ckbks, ids = fetchPolicyCookbooks(&nodeClient, nodeName, config.ChefVersion, policy, requests)
+			idOf = func(name string, _ cookbook) string { return ids[name] }
 		} else {
 			// --- Traditional cookbook resolution ---
 			// Request resolved cookbook versions from environments/<env>/cookbook_versions.
-			ckbks := solveRunListDependencies(&nodeClient, nodeName, config.ChefVersion, chefEnvironment, expandedRunList, requests)
-			if doDownload || config.DownloadCookbooks == "always" {
-				ckbks.download(&nodeClient, nodeName, config.ChefVersion, dlCookbookFileChance, requests)
-			}
+			ckbks = solveRunListDependencies(&nodeClient, nodeName, config.ChefVersion, chefEnvironment, expandedRunList, requests)
+			idOf = func(_ string, c cookbook) string { return c.Version }
+		}
+		// File downloads follow download_cookbooks (see planDownloads) for both modes.
+		jobs, chance := planDownloads(config, n.Cookbooks, ckbks, idOf)
+		downloadFiles(config, nodeClient, nodeName, jobs, chance, requests)
+		finishDownloads(config, n.Cookbooks, jobs)
 
+		if !usePolicyfile {
 			for _, apiGetRequest := range apiGetRequests {
 				apiRequest(nodeClient, nodeName, config.ChefVersion, "GET", apiGetRequest, nil, nil, nil, requests) //nolint:bodyclose,errcheck,gosec
 			}
@@ -357,7 +357,9 @@ func ChefClientRun(config *Config, n runner, requests chan *request, done chan i
 	runStopBody := dataCollectorRunStop(config, node, nodeName, chefServerFQDN, orgName, status, convergeRunList,
 		parseRunList(expandedRunList), runUUID, nodeUUID, startTime, endTime, convergeJSON, expandedRunListID)
 	if config.DataCollectorURL != "" {
-		_, _ = chefAutomateSendMessage(dataCollectorClient, nodeName, runStopBody)
+		if sendToAutomate {
+			_, _ = chefAutomateSendMessage(dataCollectorClient, nodeName, runStopBody)
+		}
 	} else if dataCollectorAvailable {
 		_, _ = apiRequest(nodeClient, nodeName, config.ChefVersion, "POST", "data-collector", runStopBody, nil, nil, requests) //nolint:bodyclose
 	}
@@ -368,7 +370,9 @@ func ChefClientRun(config *Config, n runner, requests chan *request, done chan i
 	ccrAction.EntityName = nodeName
 	ccrAction.RequestorName = nodeName
 	if config.DataCollectorURL != "" {
-		_, _ = chefAutomateSendMessage(dataCollectorClient, ccrAction.String(), ccrAction)
+		if sendToAutomate {
+			_, _ = chefAutomateSendMessage(dataCollectorClient, ccrAction.String(), ccrAction)
+		}
 	} else if dataCollectorAvailable {
 		_, _ = apiRequest(nodeClient, ccrAction.String(), config.ChefVersion, "POST", "data-collector", ccrAction, nil, nil, requests) //nolint:bodyclose
 	}
@@ -396,7 +400,9 @@ func ChefClientRun(config *Config, n runner, requests chan *request, done chan i
 		}
 		complianceReportBody := dataCollectorComplianceReport(nodeDetails, reportUUID, runUUID, endTime, compBody)
 		if config.DataCollectorURL != "" {
-			_, _ = chefAutomateSendMessage(dataCollectorClient, nodeName, complianceReportBody)
+			if sendToAutomate {
+				_, _ = chefAutomateSendMessage(dataCollectorClient, nodeName, complianceReportBody)
+			}
 		} else {
 			_, _ = apiRequest(nodeClient, nodeName, config.ChefVersion, "POST", "data-collector", complianceReportBody, nil, nil, requests) //nolint:bodyclose
 		}

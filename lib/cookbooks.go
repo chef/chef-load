@@ -71,9 +71,17 @@ type cookbooks map[string]cookbook
 // Note that go-chef provides the ability to download cookbooks, but we've kept our custom implementation
 // since that has our modifications to only download a percentage of total files
 func (ckbkFile cookbookFile) download(nodeClient *chef.Client, nodeName, chefVersion string, fileDlProbability float64, requests chan *request) {
-	if rand.Float64() < fileDlProbability { //nolint:gosec
-		_, _ = apiRequest(*nodeClient, nodeName, chefVersion, "GET", ckbkFile.URL, nil, nil, nil, requests) //nolint:bodyclose
+	ckbkFile.fetch(nodeClient, nodeName, chefVersion, fileDlProbability, requests)
+}
+
+// fetch downloads the file with the given probability and reports whether the
+// request did not fail (a file that was skipped counts as fine).
+func (ckbkFile cookbookFile) fetch(nodeClient *chef.Client, nodeName, chefVersion string, fileDlProbability float64, requests chan *request) bool {
+	if rand.Float64() >= fileDlProbability { //nolint:gosec
+		return true
 	}
+	_, err := apiRequest(*nodeClient, nodeName, chefVersion, "GET", ckbkFile.URL, nil, nil, nil, requests) //nolint:bodyclose
+	return err == nil
 }
 
 func (ckbk cookbook) download(nodeClient *chef.Client, nodeName, chefVersion string, fileDlProbability float64, requests chan *request) {

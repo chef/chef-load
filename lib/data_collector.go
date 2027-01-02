@@ -24,8 +24,10 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/go-chef/chef"
@@ -58,10 +60,21 @@ type expandedRunListItem struct {
 
 // NewDataCollectorClient builds our Client struct with our Config
 func NewDataCollectorClient(cfg *DataCollectorConfig, reqChan chan *request) (*DataCollectorClient, error) {
-	URL, _ := url.Parse(cfg.URL)
+	URL, err := url.Parse(cfg.URL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid data_collector_url %q: %w", cfg.URL, err)
+	}
 
+	// One transport serves every simulated run that shares this client, so
+	// keep-alive connections are reused; the idle pool is bounded.
 	tr := &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: cfg.SkipSSL},
+		Proxy:               http.ProxyFromEnvironment,
+		DialContext:         (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout: 10 * time.Second,
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: cfg.SkipSSL}, //nolint:gosec
+		MaxIdleConns:        dataCollectorMaxIdleConns,
+		MaxIdleConnsPerHost: dataCollectorMaxIdleConns,
+		IdleConnTimeout:     90 * time.Second,
 	}
 
 	c := &DataCollectorClient{
@@ -73,6 +86,38 @@ func NewDataCollectorClient(cfg *DataCollectorConfig, reqChan chan *request) (*D
 		Token:    cfg.Token,
 		Requests: reqChan,
 	}
+	return c, nil
+}
+
+// dataCollectorMaxIdleConns bounds the idle keep-alive connections kept per
+// data-collector client.
+const dataCollectorMaxIdleConns = 256
+
+type dataCollectorClientKey struct {
+	url, token string
+	requests   chan *request
+}
+
+var (
+	dataCollectorClientsMu sync.Mutex
+	dataCollectorClients   = map[dataCollectorClientKey]*DataCollectorClient{}
+)
+
+// getDataCollectorClient returns the data-collector client for the configured
+// URL and token, creating it once. Every run shares its HTTP transport, like
+// getAPIClient does for the Chef Server.
+func getDataCollectorClient(config *Config, requests chan *request) (*DataCollectorClient, error) {
+	key := dataCollectorClientKey{config.DataCollectorURL, config.DataCollectorToken, requests}
+	dataCollectorClientsMu.Lock()
+	defer dataCollectorClientsMu.Unlock()
+	if c, ok := dataCollectorClients[key]; ok {
+		return c, nil
+	}
+	c, err := NewDataCollectorClient(&DataCollectorConfig{Token: config.DataCollectorToken, URL: config.DataCollectorURL, SkipSSL: true}, requests)
+	if err != nil {
+		return nil, err
+	}
+	dataCollectorClients[key] = c
 	return c, nil
 }
 
@@ -126,6 +171,8 @@ func (dcc *DataCollectorClient) Update(nodeName string, body interface{}) (*http
 
 	if res != nil {
 		if res.StatusCode < 200 || res.StatusCode > 299 {
+			// Drain so the keep-alive connection can be reused.
+			_, _ = io.Copy(io.Discard, res.Body)
 			return res, fmt.Errorf("POST %s: %s", dcc.URL.String(), res.Status)
 		}
 	}

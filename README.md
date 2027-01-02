@@ -194,6 +194,31 @@ chef-load start --config chef-load.toml --nodes 1800 --actions 500 --interval 60
 
 _NOTE: Every chef-client run will automatically trigger a node update action, plus the specified actions._
 
+### Cookbook downloads
+
+A real chef-client keeps a cookbook cache: its first run downloads every file of every cookbook it needs, later runs
+only resolve the cookbooks (`POST environments/<env>/cookbook_versions`, or `GET cookbook_artifacts/...` for
+policyfiles) and download only what changed. `download_cookbooks` models this, in legacy and policyfile mode, with or
+without a nodes file:
+
+* `never` (default): no run downloads cookbook files.
+* `first`: a node downloads every file of a cookbook version the first time it runs it, and nothing on later runs
+  until the cookbook version (legacy) or policy identifier changes. `download_cookbooks_scale_factor` is ignored.
+  A run whose file requests fail is not remembered and downloads again on its next run.
+* `always`: every run downloads, as if the cache were empty (stress mode), limited by `download_cookbooks_scale_factor`.
+
+The cache is per node and in memory only (16 bytes per cookbook per node, about 275 bytes for 10 cookbooks; it holds
+hashes of cookbook name and version, not files), so it starts cold whenever chef-load restarts and is dropped with a
+node replaced by `node_replacement_rate`. It is only allocated for `first`. Unlike chef-client, chef-load downloads
+`files/` and `templates/` eagerly too (chef-client loads them lazily).
+
+* `download_threads` (default 1): files one run downloads at the same time. chef-client's `cookbook_sync_threads`
+  is 10.
+* `max_concurrent_downloads` (default 0, unlimited): cap on downloads in flight across all simulated runs, which
+  also bounds the goroutines and connections that downloads use on the load generator.
+
+Automate data-collector messages share one HTTP client (and connection pool) per `data_collector_url` and token.
+
 ### Example chef-load systemd service file
 
 Here is a working example of a systemd service file for chef-load. Notice that it is able to set `LimitNOFILE` to unlimited to avoid running out of file descriptors.
